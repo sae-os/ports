@@ -121,6 +121,8 @@ common_configure_env=(
     gl_cv_func_getcwd_posix_signature=yes
     gl_cv_func_working_mktime=yes
     gl_cv_func_strcasecmp_works=yes
+    # A locale_t of SaeOS does not contain the name of the locale.
+    gt_cv_locale_fake=yes
     fu_cv_sys_mounted_fread=no
     ac_list_mounted_fs=no
     FORCE_UNSAFE_CONFIGURE=1

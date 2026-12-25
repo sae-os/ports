@@ -1,0 +1,19 @@
+[[file]]
+source = "../../../target/saeos-sdk/lib/ld-saeos-x86_64.so.1"
+target = "/lib/ld-saeos-x86_64.so.1"
+mode = 0o755
+
+[[file]]
+source = "../../../target/saeos-sdk/lib/libc.so.1"
+target = "/lib/libc.so.1"
+mode = 0o755
+
+[[file]]
+source = "../../../target/saeos-ports/procps/bin/ps"
+target = "/test/ps"
+mode = 0o755
+
+[[file]]
+source = "ps-test.sh"
+target = "/test/ps-test.sh"
+mode = 0o644
