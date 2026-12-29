@@ -25,6 +25,8 @@ struct wlr_saeos_buffer {
     size_t size;
     void *data;
     bool in_flight;
+    uint64_t cookie;
+    uint32_t commit_seq;
     bool active_scanout;
 };
 
@@ -42,6 +44,7 @@ struct wlr_saeos_output {
     struct wl_event_source *frame_timer;
     bool frame_pending;
     bool force_redraw;
+    bool disconnected;
 };
 
 struct wlr_saeos_backend {
@@ -59,6 +62,7 @@ struct wlr_saeos_backend {
 
     struct wl_event_source *seat_source;
     struct wl_event_source *gpu_source;
+    struct wl_event_source *topology_timer;
     struct wl_list outputs;
 
     struct wlr_keyboard keyboard;

@@ -198,7 +198,7 @@ static bool output_commit(struct wlr_output *wlr_output, const struct wlr_output
     if (!output_test(wlr_output, state)) {
         return false;
     }
-    if (!backend->seat_active) {
+    if (!backend->seat_active || out->disconnected) {
         return true;
     }
     if ((state->committed & WLR_OUTPUT_STATE_MODE) && state->mode) {
@@ -252,6 +252,10 @@ static bool output_commit(struct wlr_output *wlr_output, const struct wlr_output
         !out->buffers[out->next_buf ^ 1]->in_flight) {
         out->next_buf ^= 1;
         dst = out->buffers[out->next_buf];
+    }
+    if (dst->in_flight) {
+        out->force_redraw = true;
+        return false;
     }
     out->next_buf ^= 1;
 
@@ -308,6 +312,9 @@ static bool output_commit(struct wlr_output *wlr_output, const struct wlr_output
                     wlr_log_errno(WLR_ERROR, "SAEOS_GPU_SUBMIT failed");
                     return false;
                 }
+            } else if (errno == ENODEV) {
+                out->disconnected = true;
+                return true;
             } else {
                 wlr_log_errno(WLR_ERROR, "SAEOS_GPU_SUBMIT failed");
                 return false;
@@ -330,6 +337,11 @@ static bool output_commit(struct wlr_output *wlr_output, const struct wlr_output
 
     out->force_redraw = false;
     dst->in_flight = true;
+    if (backend->async_gpu) {
+        dst->cookie = cookie;
+        dst->commit_seq = wlr_output->commit_seq + 1;
+        return true;
+    }
     struct wlr_output_event_present present = {
         .commit_seq = wlr_output->commit_seq + 1,
         .presented = true,
@@ -376,6 +388,45 @@ static const struct wlr_output_impl output_impl = {
     .get_primary_formats = output_get_primary_formats,
 };
 
+static void redraw_output(struct wlr_saeos_output *out) {
+    out->force_redraw = true;
+    pixman_region32_t damage;
+    pixman_region32_init_rect(&damage, 0, 0,
+        out->wlr_output.width, out->wlr_output.height);
+    struct wlr_output_event_damage event = {
+        .output = &out->wlr_output,
+        .damage = &damage,
+    };
+    wl_signal_emit_mutable(&out->wlr_output.events.damage, &event);
+    pixman_region32_fini(&damage);
+    wlr_output_send_frame(&out->wlr_output);
+}
+
+/* Topology changes signal POLLPRI, which Wayland's fd mask cannot express. */
+static int probe_outputs(void *data) {
+    struct wlr_saeos_backend *backend = data;
+    wl_event_source_timer_update(backend->topology_timer, 200);
+    struct saeos_gpu_topology topo = {0};
+    if (!backend->seat_active || ioctl(backend->gpu_fd, SAEOS_GPU_TOPOLOGY, &topo) < 0) {
+        return 0;
+    }
+    bool changed = backend->topology_gen != topo.generation;
+    backend->topology_gen = topo.generation;
+    struct wlr_saeos_output *out;
+    wl_list_for_each(out, &backend->outputs, link) {
+        for (unsigned i = 0; i < SAEOS_GPU_MAX_OUTPUTS; i++) {
+            if (topo.entries[i].output_id != out->output_id) continue;
+            bool was_dark = out->disconnected;
+            out->disconnected = !(topo.entries[i].flags & SAEOS_OUTPUT_CONNECTED);
+            if (!out->disconnected && (changed || was_dark) && out->wlr_output.enabled) {
+                redraw_output(out);
+            }
+            break;
+        }
+    }
+    return 0;
+}
+
 bool saeos_outputs_init(struct wlr_saeos_backend *backend) {
     struct saeos_gpu_info info;
     memset(&info, 0, sizeof(info));
@@ -390,6 +441,11 @@ bool saeos_outputs_init(struct wlr_saeos_backend *backend) {
         }
     }
 
+    if (backend->async_gpu) {
+        backend->topology_timer = wl_event_loop_add_timer(backend->loop, probe_outputs, backend);
+        if (!backend->topology_timer) return false;
+        wl_event_source_timer_update(backend->topology_timer, 200);
+    }
     uint32_t claim_mask = 0;
     for (uint32_t ord = 0; ord < info.output_count && ord < SAEOS_GPU_MAX_OUTPUTS; ord++) {
         struct saeos_gpu_output g_out;
@@ -480,17 +536,7 @@ void saeos_outputs_activate(struct wlr_saeos_backend *backend) {
     wl_list_for_each(out, &backend->outputs, link) {
         if (out->wlr_output.enabled) {
             /* The other VT replaced scanout even if the scene didn't change. */
-            out->force_redraw = true;
-            pixman_region32_t damage;
-            pixman_region32_init_rect(&damage, 0, 0,
-                out->wlr_output.width, out->wlr_output.height);
-            struct wlr_output_event_damage event = {
-                .output = &out->wlr_output,
-                .damage = &damage,
-            };
-            wl_signal_emit_mutable(&out->wlr_output.events.damage, &event);
-            pixman_region32_fini(&damage);
-            wlr_output_send_frame(&out->wlr_output);
+            redraw_output(out);
         }
     }
 }
@@ -506,6 +552,7 @@ void saeos_outputs_deactivate(struct wlr_saeos_backend *backend) {
 }
 
 void saeos_outputs_destroy(struct wlr_saeos_backend *backend) {
+    if (backend->topology_timer) wl_event_source_remove(backend->topology_timer);
     struct wlr_saeos_output *out, *tmp;
     wl_list_for_each_safe(out, tmp, &backend->outputs, link) {
         wlr_output_destroy(&out->wlr_output);
@@ -526,12 +573,20 @@ void saeos_outputs_handle_gpu_event(struct wlr_saeos_backend *backend, uint32_t 
                     for (int b = 0; b < 2; b++) {
                         if (!out->buffers[b]) continue;
                         if (out->buffers[b]->handle == res.entries[i].retired) {
-                            out->buffers[b]->in_flight = false;
                             out->buffers[b]->active_scanout = false;
                         }
-                        if (out->buffers[b]->handle == res.entries[i].submitted) {
-                            out->buffers[b]->in_flight = false;
-                            out->buffers[b]->active_scanout = true;
+                        struct wlr_saeos_buffer *buf = out->buffers[b];
+                        if (buf->handle == res.entries[i].submitted &&
+                            buf->in_flight && buf->cookie == res.cookie) {
+                            buf->in_flight = false;
+                            buf->active_scanout = res.status == 0;
+                            if (res.status) out->force_redraw = true;
+                            struct wlr_output_event_present present = {
+                                .commit_seq = buf->commit_seq,
+                                .presented = res.status == 0,
+                            };
+                            wlr_output_send_present(&out->wlr_output, &present);
+                            schedule_next_frame(out);
                         }
                     }
                 }
