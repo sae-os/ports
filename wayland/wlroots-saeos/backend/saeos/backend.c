@@ -3,13 +3,46 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <drm_fourcc.h>
+#include <wlr/config.h>
 #include <wlr/util/log.h>
+#if WLR_HAS_GBM_ALLOCATOR
+#include <xf86drm.h>
+#endif
 #include "saeos.h"
+
+#if WLR_HAS_GBM_ALLOCATOR
+static int open_matching_render_node(uint32_t target_pci) {
+    char path[64];
+    for (int minor = 128; minor < 136; minor++) {
+        snprintf(path, sizeof(path), "/dev/dri/renderD%d", minor);
+        int fd = open(path, O_RDWR | O_CLOEXEC);
+        if (fd < 0) {
+            continue;
+        }
+        drmDevicePtr dev = NULL;
+        if (drmGetDevice2(fd, 0, &dev) == 0 && dev != NULL) {
+            bool match = dev->bustype == DRM_BUS_PCI &&
+                (((uint32_t)dev->businfo.pci->bus << 16) |
+                 ((uint32_t)dev->businfo.pci->dev << 8) |
+                 (uint32_t)dev->businfo.pci->func) == target_pci;
+            drmFreeDevice(&dev);
+            if (match) {
+                wlr_log(WLR_INFO, "SaeOS backend: matched DRM render node %s (pci=0x%x)",
+                        path, target_pci);
+                return fd;
+            }
+        }
+        close(fd);
+    }
+    return -1;
+}
+#endif
 
 uint32_t saeos_format_to_drm(uint32_t saeos_format) {
     switch (saeos_format) {
@@ -109,6 +142,9 @@ static void backend_destroy(struct wlr_backend *wlr_backend) {
         ioctl(backend->gpu_fd, SAEOS_DISPLAY_RELEASE, 0);
         close(backend->gpu_fd);
     }
+    if (backend->drm_fd >= 0) {
+        close(backend->drm_fd);
+    }
     if (backend->seat_fd >= 0) {
         close(backend->seat_fd);
     }
@@ -118,14 +154,24 @@ static void backend_destroy(struct wlr_backend *wlr_backend) {
     free(backend);
 }
 
+static int backend_get_drm_fd(struct wlr_backend *wlr_backend) {
+    struct wlr_saeos_backend *backend = saeos_backend_from_backend(wlr_backend);
+    return backend->drm_fd;
+}
+
 static uint32_t backend_get_buffer_caps(struct wlr_backend *wlr_backend) {
-    (void)wlr_backend;
-    return WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
+    struct wlr_saeos_backend *backend = saeos_backend_from_backend(wlr_backend);
+    uint32_t caps = WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
+    if (backend->dmabuf_gpu) {
+        caps |= WLR_BUFFER_CAP_DMABUF;
+    }
+    return caps;
 }
 
 static const struct wlr_backend_impl backend_impl = {
     .start = backend_start,
     .destroy = backend_destroy,
+    .get_drm_fd = backend_get_drm_fd,
     .get_buffer_caps = backend_get_buffer_caps,
 };
 
@@ -147,6 +193,7 @@ struct wlr_backend *wlr_saeos_backend_create(struct wl_event_loop *loop) {
     backend->tty_fd = -1;
     backend->seat_fd = -1;
     backend->gpu_fd = -1;
+    backend->drm_fd = -1;
     wl_list_init(&backend->outputs);
 
     const char *direct_gpu = getenv("SAEOS_GPU_DEV");
@@ -186,6 +233,16 @@ struct wlr_backend *wlr_saeos_backend_create(struct wl_event_loop *loop) {
         goto err;
     }
     backend->async_gpu = (info.capabilities & SAEOS_CAP_ASYNC) != 0;
+#if WLR_HAS_GBM_ALLOCATOR
+    const char *forced_renderer = getenv("WLR_RENDERER");
+    bool want_pixman = forced_renderer && strcmp(forced_renderer, "pixman") == 0;
+    if (!want_pixman && (info.capabilities & SAEOS_CAP_DMABUF) != 0) {
+        backend->drm_fd = open_matching_render_node(info.pci);
+        if (backend->drm_fd >= 0) {
+            backend->dmabuf_gpu = true;
+        }
+    }
+#endif
 
     if (backend->seat_fd >= 0) {
         backend->seat_source = wl_event_loop_add_fd(

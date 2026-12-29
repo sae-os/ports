@@ -10,9 +10,97 @@
 #include <unistd.h>
 #include <drm_fourcc.h>
 #include <pixman.h>
+#include <wlr/render/dmabuf.h>
 #include <wlr/render/drm_format_set.h>
+#include <wlr/util/addon.h>
 #include <wlr/util/log.h>
 #include "saeos.h"
+
+/* --- Zero-copy DMA-BUF VRAM scanout addon cache --- */
+
+struct saeos_dmabuf_slot {
+    struct wlr_addon addon;
+    struct wl_list link;
+    int gpu_fd;
+    uint32_t handle;
+    uint32_t output_id;
+    uint32_t mode_id;
+};
+
+static void saeos_dmabuf_slot_destroy(struct saeos_dmabuf_slot *slot) {
+    if (slot->gpu_fd >= 0 && slot->handle != 0) {
+        uint32_t h = slot->handle;
+        ioctl(slot->gpu_fd, SAEOS_DISPLAY_DESTROY, &h);
+        slot->handle = 0;
+    }
+    wl_list_remove(&slot->link);
+    wlr_addon_finish(&slot->addon);
+    free(slot);
+}
+
+static void dmabuf_addon_destroy(struct wlr_addon *addon) {
+    struct saeos_dmabuf_slot *slot = wl_container_of(addon, slot, addon);
+    saeos_dmabuf_slot_destroy(slot);
+}
+
+static const struct wlr_addon_interface dmabuf_addon_impl = {
+    .name = "wlr_saeos_dmabuf_slot",
+    .destroy = dmabuf_addon_destroy,
+};
+
+static uint32_t get_or_import_dmabuf(struct wlr_saeos_output *out,
+                                     struct wlr_buffer *buffer) {
+    struct wlr_addon *addon = wlr_addon_find(&buffer->addons, out, &dmabuf_addon_impl);
+    if (addon) {
+        struct saeos_dmabuf_slot *slot = wl_container_of(addon, slot, addon);
+        if (slot->mode_id == out->current_mode_id && slot->handle != 0) {
+            return slot->handle;
+        }
+        saeos_dmabuf_slot_destroy(slot);
+    }
+
+    struct wlr_dmabuf_attributes dmabuf;
+    if (!wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+        return 0;
+    }
+    if (dmabuf.n_planes != 1 || dmabuf.fd[0] < 0) {
+        wlr_log(WLR_ERROR, "SaeOS zero-copy scanout requires single-plane DMA-BUF (got %d planes)",
+                dmabuf.n_planes);
+        return 0;
+    }
+
+    struct saeos_gpu_import_dmabuf req;
+    memset(&req, 0, sizeof(req));
+    req.output_id = out->output_id;
+    req.mode_id = out->current_mode_id;
+    req.dmabuf_fd = dmabuf.fd[0];
+    req.width = (uint32_t)dmabuf.width;
+    req.height = (uint32_t)dmabuf.height;
+    req.stride = dmabuf.stride[0];
+    req.offset = dmabuf.offset[0];
+    req.format = dmabuf.format;
+    req.modifier = dmabuf.modifier;
+
+    if (ioctl(out->backend->gpu_fd, SAEOS_GPU_IMPORT_DMABUF, &req) < 0 || req.handle == 0) {
+        wlr_log_errno(WLR_ERROR, "SAEOS_GPU_IMPORT_DMABUF failed (fmt=0x%x mod=0x%lx %ux%u stride=%u)",
+                      req.format, (unsigned long)req.modifier, req.width, req.height, req.stride);
+        return 0;
+    }
+
+    struct saeos_dmabuf_slot *slot = calloc(1, sizeof(*slot));
+    if (!slot) {
+        uint32_t h = req.handle;
+        ioctl(out->backend->gpu_fd, SAEOS_DISPLAY_DESTROY, &h);
+        return 0;
+    }
+    slot->gpu_fd = out->backend->gpu_fd;
+    slot->handle = req.handle;
+    slot->output_id = out->output_id;
+    slot->mode_id = out->current_mode_id;
+    wl_list_insert(&out->dmabuf_slots, &slot->link);
+    wlr_addon_init(&slot->addon, &buffer->addons, out, &dmabuf_addon_impl);
+    return slot->handle;
+}
 
 /* --- Scanout buffer wrapper --- */
 
@@ -232,13 +320,65 @@ static bool output_commit(struct wlr_output *wlr_output, const struct wlr_output
     if (!out->force_redraw && (state->committed & WLR_OUTPUT_STATE_DAMAGE) &&
         !pixman_region32_not_empty(&state->damage) &&
         !(state->committed & WLR_OUTPUT_STATE_MODE) &&
-        (out->buffers[0] && (out->buffers[0]->active_scanout || out->buffers[1]->active_scanout))) {
+        (out->dmabuf_active != NULL ||
+         (out->buffers[0] && (out->buffers[0]->active_scanout || out->buffers[1]->active_scanout)))) {
         struct wlr_output_event_present present = {
             .commit_seq = wlr_output->commit_seq + 1,
             .presented = true,
         };
         wlr_output_send_present(wlr_output, &present);
         schedule_next_frame(out);
+        return true;
+    }
+
+    /* Zero-copy VRAM DMA-BUF scanout path (Polaris GLES2/GBM). */
+    struct wlr_dmabuf_attributes dmabuf_check;
+    if (backend->dmabuf_gpu && backend->async_gpu &&
+        wlr_buffer_get_dmabuf(state->buffer, &dmabuf_check)) {
+        if (out->dmabuf_in_flight != NULL) {
+            out->force_redraw = true;
+            return false;
+        }
+        uint32_t handle = get_or_import_dmabuf(out, state->buffer);
+        if (handle == 0) {
+            return false;
+        }
+        uint64_t cookie = ++backend->next_cookie;
+        struct saeos_gpu_submit sub;
+        memset(&sub, 0, sizeof(sub));
+        sub.flags = 0;
+        sub.count = 1;
+        sub.cookie = cookie;
+        sub.generation = backend->topology_gen;
+        sub.entries[0].output_id = out->output_id;
+        sub.entries[0].mode_id = out->current_mode_id;
+        sub.entries[0].handle = handle;
+        if (ioctl(backend->gpu_fd, SAEOS_GPU_SUBMIT, &sub) < 0) {
+            if (errno == EAGAIN) {
+                saeos_outputs_handle_gpu_event(backend, WL_EVENT_READABLE);
+                struct saeos_gpu_topology topo;
+                memset(&topo, 0, sizeof(topo));
+                if (ioctl(backend->gpu_fd, SAEOS_GPU_TOPOLOGY, &topo) == 0) {
+                    backend->topology_gen = topo.generation;
+                    sub.generation = topo.generation;
+                }
+                if (ioctl(backend->gpu_fd, SAEOS_GPU_SUBMIT, &sub) < 0) {
+                    wlr_log_errno(WLR_ERROR, "SAEOS_GPU_SUBMIT (dmabuf) failed");
+                    return false;
+                }
+            } else if (errno == ENODEV) {
+                out->disconnected = true;
+                return true;
+            } else {
+                wlr_log_errno(WLR_ERROR, "SAEOS_GPU_SUBMIT (dmabuf) failed");
+                return false;
+            }
+        }
+        out->force_redraw = false;
+        out->dmabuf_in_flight = wlr_buffer_lock(state->buffer);
+        out->dmabuf_in_flight_handle = handle;
+        out->dmabuf_in_flight_cookie = cookie;
+        out->dmabuf_in_flight_commit_seq = wlr_output->commit_seq + 1;
         return true;
     }
 
@@ -357,6 +497,18 @@ static void output_destroy(struct wlr_output *wlr_output) {
         wl_event_source_remove(out->frame_timer);
         out->frame_timer = NULL;
     }
+    if (out->dmabuf_in_flight) {
+        wlr_buffer_unlock(out->dmabuf_in_flight);
+        out->dmabuf_in_flight = NULL;
+    }
+    if (out->dmabuf_active) {
+        wlr_buffer_unlock(out->dmabuf_active);
+        out->dmabuf_active = NULL;
+    }
+    struct saeos_dmabuf_slot *slot, *slot_tmp;
+    wl_list_for_each_safe(slot, slot_tmp, &out->dmabuf_slots, link) {
+        saeos_dmabuf_slot_destroy(slot);
+    }
     for (int i = 0; i < 2; i++) {
         if (out->buffers[i]) {
             wlr_buffer_drop(&out->buffers[i]->base);
@@ -370,6 +522,17 @@ static void output_destroy(struct wlr_output *wlr_output) {
 static const struct wlr_drm_format_set *output_get_primary_formats(
     struct wlr_output *wlr_output, uint32_t buffer_caps) {
     (void)buffer_caps;
+    struct wlr_saeos_output *out = (struct wlr_saeos_output *)wlr_output;
+    if (out->backend->dmabuf_gpu) {
+        static struct wlr_drm_format_set dmabuf_formats = {0};
+        static bool dmabuf_init = false;
+        if (!dmabuf_init) {
+            wlr_drm_format_set_add(&dmabuf_formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR);
+            wlr_drm_format_set_add(&dmabuf_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+            dmabuf_init = true;
+        }
+        return &dmabuf_formats;
+    }
     static struct wlr_drm_format_set formats = {0};
     static bool initialized = false;
     if (!initialized) {
@@ -378,7 +541,6 @@ static const struct wlr_drm_format_set *output_get_primary_formats(
         wlr_drm_format_set_add(&formats, DRM_FORMAT_XBGR8888, DRM_FORMAT_MOD_LINEAR);
         initialized = true;
     }
-    (void)wlr_output;
     return &formats;
 }
 
@@ -465,6 +627,7 @@ bool saeos_outputs_init(struct wlr_saeos_backend *backend) {
         out->backend = backend;
         out->output_id = g_out.output_id;
         out->current_mode_id = g_out.info.current_mode;
+        wl_list_init(&out->dmabuf_slots);
         wlr_output_init(&out->wlr_output, &backend->backend, &output_impl, backend->loop, NULL);
 
         char name[32];
@@ -568,6 +731,36 @@ void saeos_outputs_handle_gpu_event(struct wlr_saeos_backend *backend, uint32_t 
                 struct wlr_saeos_output *out;
                 wl_list_for_each(out, &backend->outputs, link) {
                     if (out->output_id != res.entries[i].output_id) {
+                        continue;
+                    }
+                    if (out->dmabuf_in_flight &&
+                        out->dmabuf_in_flight_handle == res.entries[i].submitted &&
+                        out->dmabuf_in_flight_cookie == res.cookie) {
+                        struct wlr_buffer *submitted = out->dmabuf_in_flight;
+                        uint32_t commit_seq = out->dmabuf_in_flight_commit_seq;
+                        uint32_t submitted_handle = out->dmabuf_in_flight_handle;
+                        out->dmabuf_in_flight = NULL;
+                        out->dmabuf_in_flight_handle = 0;
+                        if (res.status == 0) {
+                            if (out->dmabuf_active && out->dmabuf_active != submitted) {
+                                wlr_buffer_unlock(out->dmabuf_active);
+                            } else if (out->dmabuf_active == submitted) {
+                                wlr_buffer_unlock(submitted);
+                            }
+                            out->dmabuf_active = submitted;
+                            out->dmabuf_active_handle = submitted_handle;
+                        } else {
+                            wlr_buffer_unlock(submitted);
+                            out->force_redraw = true;
+                        }
+                        struct wlr_output_event_present present = {
+                            .commit_seq = commit_seq,
+                            .presented = res.status == 0,
+                        };
+                        wlr_output_send_present(&out->wlr_output, &present);
+                        if (backend->seat_active && out->wlr_output.enabled) {
+                            wlr_output_send_frame(&out->wlr_output);
+                        }
                         continue;
                     }
                     for (int b = 0; b < 2; b++) {

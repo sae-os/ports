@@ -206,11 +206,13 @@
  	log_distro();
  	log_env();
  
-@@ -331,6 +322,7 @@
+@@ -331,6 +322,9 @@
  
  	sway_log(SWAY_INFO, "Starting sway version " SWAY_VERSION);
  
-+	setenv("WLR_RENDERER", "pixman", 1);
++	if (access("/dev/dri/renderD128", R_OK | W_OK) != 0) {
++		setenv("WLR_RENDERER", "pixman", 0);
++	}
  	if (!server_init(&server)) {
  		return 1;
  	}

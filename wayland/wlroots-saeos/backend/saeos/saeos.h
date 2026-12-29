@@ -41,6 +41,13 @@ struct wlr_saeos_output {
     uint32_t drm_format;
     struct wlr_saeos_buffer *buffers[2];
     int next_buf;
+    struct wl_list dmabuf_slots;
+    struct wlr_buffer *dmabuf_in_flight;
+    uint32_t dmabuf_in_flight_handle;
+    uint64_t dmabuf_in_flight_cookie;
+    uint32_t dmabuf_in_flight_commit_seq;
+    struct wlr_buffer *dmabuf_active;
+    uint32_t dmabuf_active_handle;
     struct wl_event_source *frame_timer;
     bool frame_pending;
     bool force_redraw;
@@ -54,9 +61,11 @@ struct wlr_saeos_backend {
     int tty_fd;
     int seat_fd;
     int gpu_fd;
+    int drm_fd;
     bool started;
     bool seat_active;
     bool async_gpu;
+    bool dmabuf_gpu;
     uint64_t topology_gen;
     uint64_t next_cookie;
 
