@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${SAEOS_CXX_STAGE:?set SAEOS_CXX_STAGE to the graphics LLVM stage}"
+args=(-I "$SAEOS_CXX_STAGE/include/c++/v1" -fno-exceptions -fno-rtti)
+link=yes
+for arg; do
+    case "$arg" in
+        -c|-S|-E|-M|-MM|-fsyntax-only|--version|-dump*|-print-*) link=no ;;
+    esac
+done
+libs=()
+if [[ $link == yes ]]; then
+    libs=(-Wl,--start-group "$SAEOS_CXX_STAGE/lib/libc++.a" "$SAEOS_CXX_STAGE/lib/libc++abi.a"
+          "$SAEOS_CXX_STAGE/lib/saeos/libclang_rt.builtins.a" -Wl,--end-group)
+fi
+exec "$(dirname "$0")/../wayland/saeos-meson-cc" "${args[@]}" "$@" "${libs[@]}"

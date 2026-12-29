@@ -1,0 +1,21 @@
+[binaries]
+cpp = '@PORTS@/graphics/saeos-meson-cxx'
+c = '@PORTS@/wayland/saeos-meson-cc'
+ar = 'llvm-ar'
+strip = 'llvm-strip'
+pkg-config = '@PORTS@/wayland/saeos-pkg-config'
+
+[built-in options]
+c_args = ['-O2', '-D_GNU_SOURCE', '-D_DEFAULT_SOURCE', '-Wno-unused-command-line-argument']
+c_link_args = ['-L@SYSROOT@/usr/lib', '-Wl,-rpath,/usr/lib']
+
+[properties]
+sys_root = '@SYSROOT@'
+pkg_config_libdir = '@SYSROOT@/usr/lib/pkgconfig:@SYSROOT@/usr/share/pkgconfig'
+needs_exe_wrapper = true
+
+[host_machine]
+system = 'saeos'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'

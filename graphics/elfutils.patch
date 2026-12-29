@@ -1,0 +1,48 @@
+--- a/lib/eu-config.h
++++ b/lib/eu-config.h
+@@ -34,7 +34,7 @@
+ #include <libintl.h>
+ /* gettext helper macros.  */
+ #define N_(Str) Str
+-#define _(Str) dgettext ("elfutils", Str)
++#define _(Str) (Str)
+ 
+ /* Compiler-specific definitions.  */
+ #define strong_alias(name, aliasname) \
+--- a/lib/eu-search.c
++++ b/lib/eu-search.c
+@@ -31,6 +31,7 @@
+ #endif
+ 
+ #include "eu-search.h"
++#include "elf-search.h"
+ 
+ void *eu_tsearch (const void *key, search_tree *tree,
+ 		  int (*compare)(const void *, const void *))
+--- a/libelf/elf_begin.c
++++ b/libelf/elf_begin.c
+@@ -942,8 +942,10 @@
+       char *endp;
+ 
+       /* It is a normal entry.  Copy over the name.  */
+-      endp = (char *) memccpy (elf->state.ar.ar_name, ar_hdr->ar_name,
+-			       '/', 16);
++      endp = memchr (ar_hdr->ar_name, 47, 16);
++      size_t count = endp ? (size_t) (endp - ar_hdr->ar_name) + 1 : 16;
++      memcpy (elf->state.ar.ar_name, ar_hdr->ar_name, count);
++      if (endp) endp = elf->state.ar.ar_name + count;
+       if (endp != NULL)
+ 	endp[-1] = '\0';
+       else
+--- a/libelf/elf_update.c
++++ b/libelf/elf_update.c
+@@ -93,8 +93,7 @@
+ 	  && (elf->maximum_size == ~((size_t) 0)
+ 	      || (size_t) size > elf->maximum_size))
+ 	{
+-	  if (unlikely (posix_fallocate (elf->fildes, 0, size) != 0))
+-	    if (errno == ENOSPC)
++	  if (unlikely (ftruncate (elf->fildes, size) != 0))
+ 	      {
+ 		__libelf_seterrno (ELF_E_WRITE_ERROR);
+ 		return -1;
