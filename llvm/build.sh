@@ -75,7 +75,10 @@ cross=(-DCMAKE_TOOLCHAIN_FILE="$port/cross.cmake" -DCMAKE_INSTALL_LIBDIR=lib
     -DLLVM_ENABLE_EH=OFF -DLLVM_ENABLE_RTTI=OFF -DLLVM_ENABLE_PLUGINS=OFF
     -DLLVM_ENABLE_UNWIND_TABLES=OFF -DBUILD_SHARED_LIBS=OFF)
 
-if [[ ${4:-} != desktop ]]; then
+if [[ ${4:-} == graphics ]]; then
+    export SAEOS_LLVM_PIC=1
+fi
+if [[ ${4:-} != desktop && ${4:-} != graphics ]]; then
 cmake -S "$src/llvm" -B "$work/host" "${common[@]}" -DLLVM_ENABLE_PROJECTS=clang \
     -DCMAKE_C_COMPILER="${SAEOS_HOST_CC:-$SAEOS_CLANG}" -DCMAKE_CXX_COMPILER="${SAEOS_HOST_CXX:-$SAEOS_CLANGXX}" \
     -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld ${SAEOS_HOST_LDFLAGS:-}"
@@ -106,6 +109,10 @@ if [[ ${4:-} == desktop ]]; then
 fi
 cmake --build "$work/runtimes" --parallel "$jobs"
 cmake --install "$work/runtimes"
+if [[ ${4:-} == graphics ]]; then
+    printf '%s\n' "$sdk_key" > "$work/ready"
+    exit 0
+fi
 
 SAEOS_LLVM_LINK_PROBES=1 cmake -S "$src/llvm" -B "$work/guest" "${common[@]}" "${cross[@]}" \
     -DLLVM_ENABLE_LIBCXX=ON \

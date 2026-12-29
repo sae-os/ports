@@ -510,3 +510,14 @@
  #  elif defined(__Fuchsia__)
  #    include <__locale_dir/support/fuchsia.h>
  #  elif _LIBCPP_LIBC_LLVM_LIBC
+--- a/libcxxabi/src/cxa_guard_impl.h
++++ b/libcxxabi/src/cxa_guard_impl.h
+@@ -50,7 +50,7 @@
+ #  if __has_include(<sys/futex.h>)
+ #    include <sys/futex.h>
+ #  endif
+-#  if __has_include(<sys/syscall.h>)
++#  if __has_include(<sys/syscall.h>) && !defined(__saeos__)
+ #    include <sys/syscall.h>
+ #  endif
+ #  if __has_include(<unistd.h>)
