@@ -4,6 +4,7 @@ c = '@PORTS@/wayland/saeos-meson-cc'
 ar = 'llvm-ar'
 strip = 'llvm-strip'
 pkg-config = '@PORTS@/wayland/saeos-pkg-config'
+wayland-scanner = '@WAYLAND_SCANNER@'
 
 [built-in options]
 c_args = ['-O2', '-D_GNU_SOURCE', '-D_DEFAULT_SOURCE', '-Wno-unused-command-line-argument']
