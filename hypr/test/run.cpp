@@ -9,6 +9,7 @@
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -121,6 +122,19 @@ int main(int argc, char** argv) {
         {"revoked", revoked},
         {"input", [] { return onTerminal({"/bin/aq-demo"}); }},
         {"changes", [] { return onTerminal({"/bin/aq-demo", "--frames", "600"}); }},
+        {"hyprland",
+         [] {
+             fflush(stdout);
+             const pid_t USER = fork();
+             if (USER == 0) {
+                 // Hyprland is not for root.
+                 if (setgid(1000) || setuid(1000) || mkdir("/tmp/run", 0700) || setenv("XDG_RUNTIME_DIR", "/tmp/run", 1) || setenv("HOME", "/tmp", 1))
+                     _exit(126);
+                 const bool LOADS = finished(start({"/usr/bin/Hyprland", "--version"}));
+                 _exit(LOADS && finished(start({"/usr/bin/Hyprland", "--verify-config", "--config", "/etc/xdg/hypr/hyprland.lua"})) ? 0 : 1);
+             }
+             return finished(USER);
+         }},
     };
 
     bool good = argc > 1;
