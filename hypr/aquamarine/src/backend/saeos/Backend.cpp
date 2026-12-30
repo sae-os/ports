@@ -216,8 +216,15 @@ void Aquamarine::CSaeosBackend::onReady() {
     pointer  = makeShared<CSaeosPointer>();
 
     applyTopology();
-    backend->events.newKeyboard.emit(SP<IKeyboard>(keyboard));
-    backend->events.newPointer.emit(SP<IPointer>(pointer));
+    // As with libinput, announce input devices only from the event loop.
+    // Hyprland is not ready for them before.
+    backend->addIdleEvent(makeShared<std::function<void(void)>>([weak = self]() {
+        const auto SELF = weak.lock();
+        if (!SELF)
+            return;
+        SELF->backend->events.newKeyboard.emit(SP<IKeyboard>(SELF->keyboard));
+        SELF->backend->events.newPointer.emit(SP<IPointer>(SELF->pointer));
+    }));
 }
 
 std::vector<SDRMFormat> Aquamarine::CSaeosBackend::getRenderFormats() {
