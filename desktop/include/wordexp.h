@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define WRDE_UNDEF 32 /* fails, as every flag does */
+
 /* Sway path expansion for literal files and home-relative paths only. */
 typedef struct { size_t we_wordc; char **we_wordv; } wordexp_t;
 static inline void wordfree(wordexp_t *result) {

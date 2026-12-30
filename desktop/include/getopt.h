@@ -13,14 +13,14 @@ static inline int getopt_long(int argc, char *const argv[], const char *flags,
     if (optind >= argc || strncmp(argv[optind], "--", 2) || !argv[optind][2])
         return getopt(argc, argv, flags);
     const char *arg = argv[optind++] + 2;
-    char *value = strchr(arg, '=');
+    const char *value = strchr(arg, '=');
     size_t n = value ? (size_t)(value - arg) : strlen(arg);
     optarg = NULL;
     for (int i = 0; opts && opts[i].name; i++) {
         const struct option *opt = &opts[i];
         if (strlen(opt->name) != n || strncmp(opt->name, arg, n)) continue;
         if (value && opt->has_arg == no_argument) return '?';
-        if (value) optarg = value + 1;
+        if (value) optarg = (char *)value + 1;
         else if (opt->has_arg == required_argument) {
             if (optind == argc) return *flags == ':' ? ':' : '?';
             optarg = argv[optind++];
