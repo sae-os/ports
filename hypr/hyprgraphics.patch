@@ -1,0 +1,232 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 88b3711..80aa01b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -58,13 +58,9 @@ pkg_check_modules(
+   cairo
+   pangocairo
+   hyprutils
+-  libjpeg
+-  libwebp
+-  libmagic
+-  libpng
+-  librsvg-2.0)
++  libpng)
+ 
+-find_package(GIF REQUIRED)
++list(FILTER SRCFILES EXCLUDE REGEX "formats/(Gif|Jpeg|Svg|Webp).cpp$")
+ 
+ pkg_check_modules(
+   JXL
+@@ -96,7 +92,7 @@ endif()
+ # Build the pkg-config Requires.private list, only advertising optional deps
+ # that were actually found and linked, so downstream pkg-config resolution
+ # does not fail on systems where e.g. libheif / libjxl are absent.
+-set(HYPRGRAPHICS_PRIVATE_REQUIRES "libdrm pixman-1 libpng libjpeg libwebp librsvg-2.0 libmagic")
++set(HYPRGRAPHICS_PRIVATE_REQUIRES "libdrm pixman-1 libpng")
+ if(JXL_FOUND)
+   string(APPEND HYPRGRAPHICS_PRIVATE_REQUIRES " libjxl libjxl_cms libjxl_threads")
+ endif()
+@@ -113,7 +109,7 @@ target_include_directories(
+   PRIVATE "./src")
+ set_target_properties(hyprgraphics PROPERTIES VERSION ${HYPRGRAPHICS_VERSION}
+                                               SOVERSION 7)
+-target_link_libraries(hyprgraphics PkgConfig::deps GIF::GIF)
++target_link_libraries(hyprgraphics PkgConfig::deps)
+ if(JXL_FOUND)
+   target_link_libraries(hyprgraphics PkgConfig::JXL)
+ endif()
+diff --git a/hyprgraphics.pc.in b/hyprgraphics.pc.in
+index dbe95a7..009712d 100644
+--- a/hyprgraphics.pc.in
++++ b/hyprgraphics.pc.in
+@@ -10,4 +10,3 @@ Requires: cairo hyprutils pangocairo glesv2
+ Requires.private: @HYPRGRAPHICS_PRIVATE_REQUIRES@
+ Cflags: -I${includedir}
+ Libs: -L${libdir} -lhyprgraphics
+-Libs.private: -lgif
+diff --git a/src/image/Image.cpp b/src/image/Image.cpp
+index ea94941..a733602 100644
+--- a/src/image/Image.cpp
++++ b/src/image/Image.cpp
+@@ -15,7 +15,6 @@
+ #include "formats/Png.hpp"
+ #include "formats/Svg.hpp"
+ #include "formats/Gif.hpp"
+-#include <magic.h>
+ #include <bit>
+ #include <climits>
+ #include <format>
+diff --git a/src/image/formats/Jpeg.hpp b/src/image/formats/Jpeg.hpp
+index 599e9bc..f4acc1f 100644
+--- a/src/image/formats/Jpeg.hpp
++++ b/src/image/formats/Jpeg.hpp
+@@ -5,7 +5,6 @@
+ 
+ #include <cairo/cairo.h>
+ #include <string>
+-#include <jpeglib.h>
+ #include <expected>
+ 
+ namespace JPEG {
+diff --git a/src/image/formats/Missing.cpp b/src/image/formats/Missing.cpp
+new file mode 100644
+index 0000000..a37a437
+--- /dev/null
++++ b/src/image/formats/Missing.cpp
+@@ -0,0 +1,55 @@
++// Formats without a decoder on SaeOS.
++#include "Gif.hpp"
++#include "Jpeg.hpp"
++#include "Svg.hpp"
++#include "Webp.hpp"
++
++using namespace Hyprgraphics;
++
++using Surface = std::expected<cairo_surface_t*, std::string>;
++using Result  = std::expected<void, std::string>;
++
++static std::unexpected<std::string> missing(const std::string& format) {
++    return std::unexpected("hyprgraphics compiled without " + format + " support");
++}
++
++Surface JPEG::createSurfaceFromJPEG(const std::string&) {
++    return missing("JPEG");
++}
++Result JPEG::encode(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&) {
++    return missing("JPEG");
++}
++
++Surface WEBP::createSurfaceFromWEBP(const std::string&) {
++    return missing("WebP");
++}
++Result WEBP::encode(const SPixelView&, const SImageEncodeOptions&, const EncodeSink&) {
++    return missing("WebP");
++}
++
++Surface SVG::createSurfaceFromSVG(const std::string&, const Hyprutils::Math::Vector2D&, const std::optional<std::string>&) {
++    return missing("SVG");
++}
++Surface SVG::createSurfaceFromData(const std::span<const uint8_t>&, const Hyprutils::Math::Vector2D&, const std::optional<std::string>&) {
++    return missing("SVG");
++}
++
++// create() never returns a decoder, so the rest is never called.
++std::expected<UP<GIF::CDecoder>, std::string> GIF::CDecoder::create(std::span<const uint8_t>) {
++    return missing("GIF");
++}
++GIF::CDecoder::~CDecoder() {
++    ;
++}
++size_t GIF::CDecoder::frameCount() const {
++    return 0;
++}
++size_t GIF::CDecoder::loopCount() const {
++    return 0;
++}
++std::chrono::milliseconds GIF::CDecoder::duration(size_t) const {
++    return {};
++}
++Surface GIF::CDecoder::decode(size_t) {
++    return missing("GIF");
++}
+diff --git a/src/image/formats/Svg.hpp b/src/image/formats/Svg.hpp
+index e301372..9d0e7ce 100644
+--- a/src/image/formats/Svg.hpp
++++ b/src/image/formats/Svg.hpp
+@@ -6,7 +6,6 @@
+ #include <expected>
+ #include <optional>
+ #include <span>
+-#include <png.h>
+ #include <hyprutils/math/Vector2D.hpp>
+ 
+ namespace SVG {
+diff --git a/src/image/utils/Format.cpp b/src/image/utils/Format.cpp
+index 2a8b27b..a97fa9a 100644
+--- a/src/image/utils/Format.cpp
++++ b/src/image/utils/Format.cpp
+@@ -1,11 +1,10 @@
+ #include "Format.hpp"
+ 
+-#include <magic.h>
+-
+-#include <hyprutils/utils/ScopeGuard.hpp>
++#include <array>
++#include <fstream>
++#include <string_view>
+ 
+ using namespace Hyprgraphics;
+-using namespace Hyprutils::Utils;
+ 
+ static eImageFormat formatFromStr(const std::string& r) {
+     if (r == "image/png")
+@@ -28,44 +27,38 @@ static eImageFormat formatFromStr(const std::string& r) {
+     return IMAGE_FORMAT_ERROR;
+ }
+ 
++// SaeOS has no libmagic. These are the formats that Image.cpp can tell apart.
+ static eImageFormat formatOf(const std::span<const uint8_t>& data) {
+-    magic_t m = magic_open(MAGIC_MIME_TYPE);
+-    if (!m)
+-        return IMAGE_FORMAT_ERROR;
+-
+-    CScopeGuard x([&] {
+-        magic_close(m); //
+-    });
++    const std::string_view TEXT{reinterpret_cast<const char*>(data.data()), data.size()};
+ 
+-    if (magic_load(m, nullptr) != 0)
++    if (TEXT.size() < 12)
+         return IMAGE_FORMAT_ERROR;
++    if (TEXT.starts_with("\x89PNG\r\n\x1a\n"))
++        return formatFromStr("image/png");
++    if (TEXT.starts_with("\xff\xd8\xff"))
++        return formatFromStr("image/jpeg");
++    if (TEXT.starts_with("BM"))
++        return formatFromStr("image/bmp");
++    if (TEXT.starts_with("GIF8"))
++        return formatFromStr("image/gif");
++    if (TEXT.starts_with("RIFF") && TEXT.substr(8).starts_with("WEBP"))
++        return formatFromStr("image/webp");
++    if (TEXT.starts_with("\xff\x0a") || TEXT.substr(4).starts_with("JXL "))
++        return formatFromStr("image/jxl");
++    if (TEXT.substr(4).starts_with("ftypavi"))
++        return formatFromStr("image/avif");
++    if (TEXT.substr(0, 1024).contains("<svg"))
++        return formatFromStr("image/svg");
+ 
+-    const char* result = magic_buffer(m, data.data(), data.size());
+-    if (!result)
+-        return IMAGE_FORMAT_ERROR;
+-
+-    auto r = std::string{result};
+-    return formatFromStr(r);
++    return IMAGE_FORMAT_ERROR;
+ }
+ 
+ static eImageFormat formatOf(const std::string& path) {
+-    magic_t m = magic_open(MAGIC_MIME_TYPE | MAGIC_SYMLINK);
+-    if (!m)
+-        return IMAGE_FORMAT_ERROR;
+-
+-    CScopeGuard x([&] {
+-        magic_close(m); //
+-    });
+-
+-    if (magic_load(m, nullptr) != 0)
+-        return IMAGE_FORMAT_ERROR;
+-
+-    const char* result = magic_file(m, path.c_str());
+-    if (!result)
+-        return IMAGE_FORMAT_ERROR;
++    std::ifstream          file(path, std::ios::binary);
++    std::array<char, 1024> start = {};
++    file.read(start.data(), start.size());
+ 
+-    auto r = std::string{result};
+-    return formatFromStr(r);
++    return formatOf(std::span{reinterpret_cast<const uint8_t*>(start.data()), static_cast<size_t>(file.gcount())});
+ }
+ 
+ eImageFormat Hyprgraphics::formatFromStream(const std::span<const uint8_t>& data) {

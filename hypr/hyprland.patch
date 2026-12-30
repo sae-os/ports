@@ -1,0 +1,863 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ee86401..54070be 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -261,41 +261,36 @@ configure_file(
+ 
+ set_source_files_properties(${CMAKE_SOURCE_DIR}/src/version.h PROPERTIES GENERATED TRUE)
+ 
+-set(XKBCOMMON_MINIMUM_VERSION 1.11.0)
++set(XKBCOMMON_MINIMUM_VERSION 1.7.0)
+ set(WAYLAND_SERVER_MINIMUM_VERSION 1.22.91)
+ set(WAYLAND_SERVER_PROTOCOLS_MINIMUM_VERSION 1.49)
+-set(LIBINPUT_MINIMUM_VERSION 1.29)
+ 
+ pkg_check_modules(deps
+   REQUIRED
+   IMPORTED_TARGET GLOBAL
+   xkbcommon>=${XKBCOMMON_MINIMUM_VERSION}
+-  uuid
+   wayland-server>=${WAYLAND_SERVER_MINIMUM_VERSION}
+   wayland-protocols>=${WAYLAND_SERVER_PROTOCOLS_MINIMUM_VERSION}
+   cairo
+   pango
+   pangocairo
+   pixman-1
+-  xcursor
+   libdrm
+-  libinput>=${LIBINPUT_MINIMUM_VERSION}
+-  libeis-1.0
+   gbm
+-  gio-2.0
+   re2
+   muparser
+   lcms2
+-  libcanberra
+ )
+ 
+ pkg_search_module(LUA REQUIRED IMPORTED_TARGET GLOBAL lua55 lua5.5 lua-55 lua-5.5 lua>=5.5 lua<5.6)
+ 
+-find_package(hyprwayland-scanner 0.3.10 REQUIRED)
++# hyprland.sh puts hyprwayland-scanner into PATH.
+ 
+ file(GLOB_RECURSE SRCFILES "src/*.cpp")
+ get_filename_component(FULL_MAIN_PATH ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp ABSOLUTE)
+ list(REMOVE_ITEM SRCFILES "${FULL_MAIN_PATH}")
++# SaeOS has no libeis or libcanberra.
++list(FILTER SRCFILES EXCLUDE REGEX "/(Eis|Canberra).cpp$")
+ 
+ set(TRACY_CPP_FILES "")
+ if(USE_TRACY)
+diff --git a/hyprctl/CMakeLists.txt b/hyprctl/CMakeLists.txt
+index 5c9134d..e49f27f 100644
+--- a/hyprctl/CMakeLists.txt
++++ b/hyprctl/CMakeLists.txt
+@@ -5,39 +5,15 @@ project(
+     DESCRIPTION "Control utility for Hyprland"
+ )
+ 
+-set(READLINE readline)
++pkg_check_modules(hyprctl_deps REQUIRED IMPORTED_TARGET hyprutils>=0.2.4 re2)
+ 
+-if(CMAKE_SYSTEM_NAME MATCHES "OpenBSD")
+-    set(READLINE ereadline)
+-endif()
+-
+-pkg_check_modules(hyprctl_deps REQUIRED IMPORTED_TARGET hyprutils>=0.2.4 hyprwire re2 ${READLINE})
+-
+-file(GLOB_RECURSE HYPRCTL_SRCFILES CONFIGURE_DEPENDS "src/*.cpp" "hw-protocols/*.cpp" "include/*.hpp")
++file(GLOB_RECURSE HYPRCTL_SRCFILES CONFIGURE_DEPENDS "src/*.cpp" "include/*.hpp")
+ 
++list(FILTER HYPRCTL_SRCFILES EXCLUDE REGEX "/Hyprpaper.cpp$")
+ add_executable(hyprctl ${HYPRCTL_SRCFILES})
+ set_target_properties(hyprctl PROPERTIES CXX_VISIBILITY_PRESET hidden)
+ 
+ target_link_libraries(hyprctl PUBLIC PkgConfig::hyprctl_deps)
+-target_include_directories(hyprctl PRIVATE "hw-protocols")
+-
+-# Hyprwire
+-
+-function(hyprprotocol protoPath protoName)
+-  set(path ${CMAKE_CURRENT_SOURCE_DIR}/${protoPath})
+-  add_custom_command(
+-    OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/hw-protocols/${protoName}-client.cpp
+-           ${CMAKE_CURRENT_SOURCE_DIR}/hw-protocols/${protoName}-client.hpp
+-           ${CMAKE_CURRENT_SOURCE_DIR}/hw-protocols/${protoName}-spec.hpp
+-    COMMAND hyprwire-scanner --client ${path}/${protoName}.xml
+-            ${CMAKE_CURRENT_SOURCE_DIR}/hw-protocols/
+-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+-  target_sources(hyprctl PRIVATE hw-protocols/${protoName}-client.cpp
+-                                   hw-protocols/${protoName}-client.hpp
+-                                   hw-protocols/${protoName}-spec.hpp)
+-endfunction()
+-
+-hyprprotocol(hw-protocols hyprpaper_core)
+ 
+ # binary
+ install(TARGETS hyprctl)
+diff --git a/hyprctl/src/main.cpp b/hyprctl/src/main.cpp
+index f986ef6..e0a09b5 100644
+--- a/hyprctl/src/main.cpp
++++ b/hyprctl/src/main.cpp
+@@ -32,10 +32,22 @@ using namespace Hyprutils::String;
+ using namespace Hyprutils::Memory;
+ 
+ #include "Strings.hpp"
++#ifdef __saeos__
++#include <iostream>
++// SaeOS has no libreadline.
++static char* readline(const char* prompt) {
++    std::print("{}", prompt);
++    std::fflush(stdout);
++    std::string line;
++    return std::getline(std::cin, line) ? strdup(line.c_str()) : nullptr;
++}
++static void add_history(const char*) {}
++#else
+ #include "hyprpaper/Hyprpaper.hpp"
+ 
+ #include <readline/readline.h>
+ #include <readline/history.h>
++#endif
+ 
+ #define LUA_ERRSYNTAX 3
+ #define LUA_EOFMARK   "<eof>"
+@@ -210,11 +222,13 @@ int request(std::string_view arg, int minArgs = 0, bool needRoll = false, bool i
+         return 1;
+     }
+ 
++#ifndef __saeos__ // which has no socket timeouts
+     auto t = timeval{.tv_sec = 5, .tv_usec = 0};
+     if (setsockopt(SERVERSOCKET, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof(struct timeval)) < 0) {
+         log("Couldn't set socket timeout (2)");
+         return 2;
+     }
++#endif
+ 
+     const auto ARGS = std::count(arg.begin(), arg.end(), ' ');
+ 
+@@ -532,10 +546,15 @@ int main(int argc, char** argv) {
+     if (fullRequest.contains("/--batch"))
+         batchRequest(fullRequest, json);
+     else if (fullRequest.contains("/hyprpaper")) {
++#ifdef __saeos__
++        log("error: hyprpaper is not available on SaeOS");
++        exitStatus = 1;
++#else
+         auto result = Hyprpaper::makeHyprpaperRequest(fullRequest);
+         if (!result)
+             log(std::format("error: {}", result.error()));
+         exitStatus = !result;
++#endif
+     } else if (fullRequest.contains("/hyprsunset"))
+         exitStatus = requestHyprsunset(fullRequest);
+     else if (fullRequest.contains("/switchxkblayout"))
+diff --git a/src/Compositor.cpp b/src/Compositor.cpp
+index 63a5d77..ff4b7f0 100644
+--- a/src/Compositor.cpp
++++ b/src/Compositor.cpp
+@@ -80,7 +80,7 @@
+ #include <unistd.h>
+ #include <xf86drm.h>
+ 
+-#if !defined(__OpenBSD__)
++#if !defined(__OpenBSD__) && !defined(__saeos__)
+ #include <malloc.h>
+ #endif
+ 
+@@ -318,12 +318,18 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
+     option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_HEADLESS;
+     option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_MANDATORY;
+     implementations.emplace_back(option);
++#ifdef __saeos__
++    option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_SAEOS;
++    option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_MANDATORY;
++    implementations.emplace_back(option);
++#else
+     option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_DRM;
+     option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_IF_AVAILABLE;
+     implementations.emplace_back(option);
+     option.backendType        = Aquamarine::eBackendType::AQ_BACKEND_WAYLAND;
+     option.backendRequestMode = Aquamarine::eBackendRequestMode::AQ_BACKEND_REQUEST_FALLBACK;
+     implementations.emplace_back(option);
++#endif
+ 
+     m_aqBackend = CBackend::create(implementations, options);
+ 
+@@ -363,7 +369,7 @@ void CCompositor::initServer(std::string socketName, int socketFd) {
+     m_drmRenderNode.fd = m_aqBackend->drmRenderNodeFD();
+     LOG(Log::DEBUG, "Using RENDERNODEFD: {}", m_drmRenderNode.fd);
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__saeos__)
+     auto syncObjSupport = [](auto fd) {
+         if (fd < 0)
+             return false;
+@@ -944,6 +950,13 @@ void CCompositor::openSafeModeBox() {
+                                                  OPT_OK,
+                                              });
+ 
++    // Without hyprland-dialog there is no box.
++    if (!box) {
++        Notification::overlay()->addNotification("Hyprland crashed and now runs in safe mode with the default config. Leave and start it again to load yours.", CHyprColor{}, 30000,
++                                                 ICON_WARNING);
++        return;
++    }
++
+     box->open()->then([OPT_LOAD, OPT_OK, OPT_OPEN, this](SP<CPromiseResult<std::string>> result) {
+         if (result->hasError())
+             return;
+@@ -1020,7 +1033,7 @@ std::optional<unsigned int> CCompositor::getVTNr() {
+     unsigned int                   ttynum = 0;
+     Hyprutils::OS::CFileDescriptor fd{open("/dev/tty", O_RDONLY | O_NOCTTY)};
+     if (fd.isValid()) {
+-#if defined(VT_GETSTATE)
++#if defined(VT_GETSTATE) && !defined(__saeos__)
+         struct vt_stat st;
+         if (!ioctl(fd.get(), VT_GETSTATE, &st))
+             ttynum = st.v_active;
+diff --git a/src/bell/BellPlayer.cpp b/src/bell/BellPlayer.cpp
+index cb289d5..03e8323 100644
+--- a/src/bell/BellPlayer.cpp
++++ b/src/bell/BellPlayer.cpp
+@@ -1,6 +1,10 @@
+ #include "BellPlayer.hpp"
+ 
++#ifndef __saeos__
+ #include "impl/Canberra.hpp"
++#else
++#include "impl/Impl.hpp"
++#endif
+ 
+ using namespace Bell;
+ 
+@@ -9,10 +13,17 @@ UP<CBellPlayer>& Bell::player() {
+     return p;
+ }
+ 
++#ifdef __saeos__
++CBellPlayer::CBellPlayer() {
++    ;
++}
++#else
+ CBellPlayer::CBellPlayer() : m_impl(makeUnique<CCanberraImpl>()) {
+     ;
+ }
++#endif
+ 
+ void CBellPlayer::play() const {
+-    m_impl->play();
++    if (m_impl)
++        m_impl->play();
+ }
+diff --git a/src/config/lua/ConfigManager.cpp b/src/config/lua/ConfigManager.cpp
+index e062db2..14e3ca6 100644
+--- a/src/config/lua/ConfigManager.cpp
++++ b/src/config/lua/ConfigManager.cpp
+@@ -772,8 +772,8 @@ void CConfigManager::postConfigReload() {
+         ErrorOverlay::overlay()->queueCreate(errorStr, ErrorOverlay::Colors::ERROR);
+     } else if (*PAUTOGENERATED)
+         ErrorOverlay::overlay()->queueCreate(
+-            std::format("Warning: You're using an autogenerated config! Edit the config file to get rid of this message. (config file: {} )\nSUPER+Q -> kitty (if it doesn't "
+-                        "launch, make sure it's installed or choose a different terminal in the config)\nSUPER+M -> exit Hyprland",
++            std::format("Warning: You're using an autogenerated config! Edit the config file to get rid of this message. (config file: {} )\nSUPER+Return -> foot\n"
++                        "SUPER+SHIFT+E -> exit Hyprland",
+                         getMainConfigPath()),
+             ErrorOverlay::Colors::WARNING);
+     else
+diff --git a/src/config/lua/objects/LuaDevice.cpp b/src/config/lua/objects/LuaDevice.cpp
+index 40cd3e2..a1e6c9f 100644
+--- a/src/config/lua/objects/LuaDevice.cpp
++++ b/src/config/lua/objects/LuaDevice.cpp
+@@ -47,7 +47,7 @@ static void pushPointerProperty(lua_State* L, IPointer& pointer, std::string_vie
+     if (key == "default_speed") {
+         const auto backend = pointer.aq();
+         const auto handle  = backend ? backend->getLibinputHandle() : nullptr;
+-        lua_pushnumber(L, handle ? libinput_device_config_accel_get_default_speed(handle) : 0.0);
++        lua_pushnumber(L, HAS_LIBINPUT && handle ? libinput_device_config_accel_get_default_speed(handle) : 0.0);
+     } else if (key == "scroll_factor")
+         lua_pushnumber(L, pointer.m_scrollFactor.value_or(-1));
+     else
+diff --git a/src/config/shared/inotify/ConfigWatcher.cpp b/src/config/shared/inotify/ConfigWatcher.cpp
+index 5030c95..50ff407 100644
+--- a/src/config/shared/inotify/ConfigWatcher.cpp
++++ b/src/config/shared/inotify/ConfigWatcher.cpp
+@@ -2,7 +2,9 @@
+ #if defined(__linux__)
+ #include <linux/limits.h>
+ #endif
++#ifndef __saeos__
+ #include <sys/inotify.h>
++#endif
+ #include "../../../debug/log/Logger.hpp"
+ #include "../../ConfigValue.hpp"
+ #include "../../ConfigManager.hpp"
+@@ -18,6 +20,32 @@ UP<CConfigWatcher>& Config::watcher() {
+     return p;
+ }
+ 
++#ifdef __saeos__
++// SaeOS has no inotify, so the config only changes with hyprctl reload.
++CConfigWatcher::CConfigWatcher() {
++    ;
++}
++
++CFileDescriptor& CConfigWatcher::getInotifyFD() {
++    return m_inotifyFd;
++}
++
++void CConfigWatcher::update() {
++    ;
++}
++
++void CConfigWatcher::setOnChange(const std::function<void(const SConfigWatchEvent&)>& fn) {
++    m_watchCallback = fn;
++}
++
++void CConfigWatcher::setWatchList(const std::vector<std::string>&) {
++    ;
++}
++
++void CConfigWatcher::onInotifyEvent() {
++    ;
++}
++#else
+ CConfigWatcher::CConfigWatcher() : m_inotifyFd(inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) {
+     if (!m_inotifyFd.isValid()) {
+         LOG(Log::ERR, "CConfigWatcher couldn't open an inotify node. Config will not be automatically reloaded");
+@@ -109,3 +137,4 @@ void CConfigWatcher::onInotifyEvent() {
+         offset += sizeof(inotify_event) + ev->len;
+     }
+ }
++#endif
+diff --git a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.cpp
+index 0c96988..10be263 100644
+--- a/src/desktop/view/window/Window.cpp
++++ b/src/desktop/view/window/Window.cpp
+@@ -764,7 +764,7 @@ std::unordered_map<std::string, std::string> CWindow::getEnv() {
+     std::vector<char>                            buffer;
+     size_t                                       needle = 0;
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__saeos__)
+     //
+     std::string   environFile = std::format("/proc/{}/environ", PID);
+     std::ifstream ifs(environFile, std::ios::binary);
+diff --git a/src/devices/IKeyboard.hpp b/src/devices/IKeyboard.hpp
+index e410755..cae939b 100644
+--- a/src/devices/IKeyboard.hpp
++++ b/src/devices/IKeyboard.hpp
+@@ -7,6 +7,16 @@
+ 
+ #include <optional>
+ #include <xkbcommon/xkbcommon.h>
++
++#ifdef __saeos__
++// The desktop has libxkbcommon 1.7, which only knows the first keymap format.
++#define XKB_KEYMAP_FORMAT_TEXT_V2 XKB_KEYMAP_FORMAT_TEXT_V1
++#define XKB_MOD_NAME_MOD2         "Mod2"
++#define XKB_MOD_NAME_MOD3         "Mod3"
++#define XKB_MOD_NAME_MOD4         "Mod4"
++#define XKB_MOD_NAME_MOD5         "Mod5"
++#define xkb_keymap_new_from_names2(context, names, format, flags) xkb_keymap_new_from_names(context, names, flags)
++#endif
+ #include <hyprutils/os/FileDescriptor.hpp>
+ 
+ AQUAMARINE_FORWARD(IKeyboard);
+diff --git a/src/devices/Mouse.cpp b/src/devices/Mouse.cpp
+index 744000a..f86f54d 100644
+--- a/src/devices/Mouse.cpp
++++ b/src/devices/Mouse.cpp
+@@ -16,7 +16,7 @@ CMouse::CMouse(SP<Aquamarine::IPointer> mouse_) : m_mouse(mouse_) {
+ 
+     if (auto handle = m_mouse->getLibinputHandle()) {
+         double w = 0, h = 0;
+-        m_isTouchpad = libinput_device_has_capability(handle, LIBINPUT_DEVICE_CAP_POINTER) && libinput_device_get_size(handle, &w, &h) == 0;
++        m_isTouchpad = HAS_LIBINPUT && libinput_device_has_capability(handle, LIBINPUT_DEVICE_CAP_POINTER) && libinput_device_get_size(handle, &w, &h) == 0;
+     }
+ 
+     m_listeners.destroy = m_mouse->events.destroy.listen([this] {
+diff --git a/src/helpers/Drm.cpp b/src/helpers/Drm.cpp
+index 17931b8..4c3eb29 100644
+--- a/src/helpers/Drm.cpp
++++ b/src/helpers/Drm.cpp
+@@ -25,6 +25,15 @@ struct sync_merge_data {
+ #define SYNC_IOC_MERGE _IOWR(SYNC_IOC_MAGIC, 3, struct sync_merge_data)
+ #endif
+ 
++#ifdef __saeos__
++struct dma_buf_export_sync_file {
++    __u32 flags;
++    __s32 fd;
++};
++#define DMA_BUF_SYNC_READ             1
++#define DMA_BUF_IOCTL_EXPORT_SYNC_FILE _IOWR('b', 2, struct dma_buf_export_sync_file)
++#endif
++
+ using namespace Hyprutils::OS;
+ 
+ namespace {
+@@ -105,7 +114,7 @@ CFileDescriptor DRM::exportFence(int fd) {
+         return {};
+ 
+     CFileDescriptor fence;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__saeos__)
+     dma_buf_export_sync_file request{
+         .flags = DMA_BUF_SYNC_READ,
+         .fd    = -1,
+@@ -123,7 +132,7 @@ CFileDescriptor DRM::mergeFence(const CFileDescriptor& fd1, const CFileDescripto
+         return {};
+ 
+     CFileDescriptor mergedFence;
+-#ifdef __linux__
++#if defined(__linux__) || defined(__saeos__)
+     struct sync_merge_data data{
+         .name  = "merged release fence",
+         .fd2   = fd2.get(),
+diff --git a/src/helpers/SystemInfo.cpp b/src/helpers/SystemInfo.cpp
+index c3d9e91..a4f8b3b 100644
+--- a/src/helpers/SystemInfo.cpp
++++ b/src/helpers/SystemInfo.cpp
+@@ -43,6 +43,9 @@ std::string SystemInfo::getStatus(eOutputFormat fmt) {
+ 
+     switch (backendType) {
+         case Aquamarine::AQ_BACKEND_DRM: backendStr = "drm"; break;
++#ifdef __saeos__
++        case Aquamarine::AQ_BACKEND_SAEOS: backendStr = "saeos"; break;
++#endif
+         case Aquamarine::AQ_BACKEND_WAYLAND: backendStr = "wayland"; break;
+         default: backendStr = "error"; break;
+     }
+@@ -153,6 +156,9 @@ std::string SystemInfo::getSystemInfo() {
+     static auto backend = [](Aquamarine::eBackendType t) -> std::string {
+         switch (t) {
+             case Aquamarine::AQ_BACKEND_DRM: return "drm";
++#ifdef __saeos__
++            case Aquamarine::AQ_BACKEND_SAEOS: return "saeos";
++#endif
+             case Aquamarine::AQ_BACKEND_HEADLESS: return "headless";
+             case Aquamarine::AQ_BACKEND_WAYLAND: return "wayland";
+             default: break;
+diff --git a/src/helpers/string/StringUtils.hpp b/src/helpers/string/StringUtils.hpp
+index 3554567..8e6a94d 100644
+--- a/src/helpers/string/StringUtils.hpp
++++ b/src/helpers/string/StringUtils.hpp
+@@ -41,6 +41,9 @@ namespace StringUtils {
+     inline std::string backendStr(Aquamarine::eBackendType t) {
+         switch (t) {
+             case Aquamarine::AQ_BACKEND_DRM: return "drm";
++#ifdef __saeos__
++            case Aquamarine::AQ_BACKEND_SAEOS: return "saeos";
++#endif
+             case Aquamarine::AQ_BACKEND_HEADLESS: return "headless";
+             case Aquamarine::AQ_BACKEND_WAYLAND: return "wayland";
+             default: break;
+diff --git a/src/includes.hpp b/src/includes.hpp
+index e33e4e3..40b8825 100644
+--- a/src/includes.hpp
++++ b/src/includes.hpp
+@@ -21,6 +21,13 @@
+ #include <GLES3/gl32.h>
+ #include <GLES3/gl3ext.h>
+ 
++// SaeOS only has the header of libinput. Its devices have no libinput handle.
++#ifdef __saeos__
++#define HAS_LIBINPUT false
++#else
++#define HAS_LIBINPUT true
++#endif
++
+ #ifdef NO_XWAYLAND
+ #define XWAYLAND false
+ #else
+diff --git a/src/ipc/s1/Commands.cpp b/src/ipc/s1/Commands.cpp
+index fb12ee2..0a077ee 100644
+--- a/src/ipc/s1/Commands.cpp
++++ b/src/ipc/s1/Commands.cpp
+@@ -895,7 +895,7 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
+         "scrollFactor": {:.2f}
+     }},)#",
+                 rc<uintptr_t>(m.get()), escapeJSONStrings(m->m_hlName),
+-                m->aq() && m->aq()->getLibinputHandle() ? libinput_device_config_accel_get_default_speed(m->aq()->getLibinputHandle()) : 0.f, m->m_scrollFactor.value_or(-1));
++                HAS_LIBINPUT && m->aq() && m->aq()->getLibinputHandle() ? libinput_device_config_accel_get_default_speed(m->aq()->getLibinputHandle()) : 0.f, m->m_scrollFactor.value_or(-1));
+         }
+ 
+         trimTrailingComma(result);
+@@ -1000,7 +1000,7 @@ static std::string devicesRequest(eHyprCtlOutputFormat format, std::string reque
+ 
+         for (auto const& m : g_pInputManager->m_pointers) {
+             result += std::format("\tMouse at {:x}:\n\t\t{}\n\t\t\tdefault speed: {:.5f}\n\t\t\tscroll factor: {:.2f}\n", rc<uintptr_t>(m.get()), m->m_hlName,
+-                                  (m->aq() && m->aq()->getLibinputHandle() ? libinput_device_config_accel_get_default_speed(m->aq()->getLibinputHandle()) : 0.f),
++                                  (HAS_LIBINPUT && m->aq() && m->aq()->getLibinputHandle() ? libinput_device_config_accel_get_default_speed(m->aq()->getLibinputHandle()) : 0.f),
+                                   m->m_scrollFactor.value_or(-1));
+         }
+ 
+diff --git a/src/managers/ProtocolManager.cpp b/src/managers/ProtocolManager.cpp
+index fc202e0..2ef6cb4 100644
+--- a/src/managers/ProtocolManager.cpp
++++ b/src/managers/ProtocolManager.cpp
+@@ -239,6 +239,10 @@ CProtocolManager::CProtocolManager() {
+     // ! please read the top of this file before adding another protocol
+ 
+     for (auto const& b : g_pCompositor->m_aqBackend->getImplementations()) {
++#ifdef __saeos__
++        if (b->type() != Aquamarine::AQ_BACKEND_SAEOS)
++            continue;
++#else
+         if (b->type() != Aquamarine::AQ_BACKEND_DRM)
+             continue;
+ 
+@@ -247,6 +251,7 @@ CProtocolManager::CProtocolManager() {
+             PROTO::lease.emplace(lease->getDeviceName(), lease);
+         else
+             lease.reset();
++#endif
+ 
+         if (g_pHyprRenderer->explicitSyncSupported() && !PROTO::sync) {
+             if (g_pCompositor->supportsDrmSyncobjTimeline()) {
+diff --git a/src/managers/TokenManager.cpp b/src/managers/TokenManager.cpp
+index 694830d..73e3432 100644
+--- a/src/managers/TokenManager.cpp
++++ b/src/managers/TokenManager.cpp
+@@ -1,5 +1,17 @@
+ #include "TokenManager.hpp"
++#ifdef __saeos__
++#include <random>
++using uuid_t = unsigned char[16];
++static void uuid_generate_random(uuid_t& uuid) {
++    std::random_device random;
++    for (auto& byte : uuid)
++        byte = random();
++    uuid[6] = (uuid[6] & 0x0f) | 0x40;
++    uuid[8] = (uuid[8] & 0x3f) | 0x80;
++}
++#else
+ #include <uuid/uuid.h>
++#endif
+ #include <algorithm>
+ 
+ CUUIDToken::CUUIDToken(const std::string& uuid_, std::any data_, Time::steady_dur expires) : m_data(data_), m_uuid(uuid_) {
+diff --git a/src/managers/XCursorManager.cpp b/src/managers/XCursorManager.cpp
+index df19ff6..87aede4 100644
+--- a/src/managers/XCursorManager.cpp
++++ b/src/managers/XCursorManager.cpp
+@@ -1,15 +1,19 @@
++#ifndef __saeos__
+ #define Time XTime__
+ extern "C" {
+ #include <X11/Xcursor/Xcursor.h>
+ }
+ #undef Time
++#endif
+ 
+ #include <algorithm>
+ #include <cstring>
+ #include <dirent.h>
+ #include <filesystem>
++#ifndef __saeos__
+ #include <gio/gio.h>
+ #include <gio/gsettingsschema.h>
++#endif
+ #include "config/ConfigValue.hpp"
+ #include "helpers/CursorShapes.hpp"
+ #include "../pointer/cursor/CursorManager.hpp"
+@@ -120,6 +124,10 @@ void CXCursorManager::loadTheme(std::string const& name, int size, float scale)
+     m_defaultCursor.reset();
+     m_cursors.clear();
+ 
++#ifdef __saeos__
++    // There is no libXcursor. All shapes look like the built-in cursor.
++    m_defaultCursor = m_hyprCursor;
++#else
+     auto paths = themePaths(m_themeName);
+     if (paths.empty()) {
+         LOG(Log::ERR, "XCursor librarypath is empty loading standard XCursors");
+@@ -165,6 +173,7 @@ void CXCursorManager::loadTheme(std::string const& name, int size, float scale)
+     }
+ 
+     syncGsettings();
++#endif
+ }
+ 
+ SP<SXCursors> CXCursorManager::getShape(std::string const& shape, int size, float scale) {
+@@ -184,6 +193,7 @@ SP<SXCursors> CXCursorManager::getShape(std::string const& shape, int size, floa
+     return m_defaultCursor;
+ }
+ 
++#ifndef __saeos__
+ SP<SXCursors> CXCursorManager::createCursor(std::string const& shape, void* ximages) {
+     auto           xcursor = makeShared<SXCursors>();
+     XcursorImages* xImages = sc<XcursorImages*>(ximages);
+@@ -626,3 +636,8 @@ void CXCursorManager::syncGsettings() {
+     setValue("cursor-theme", m_themeName, "org.gnome.desktop.interface");
+     setValue("cursor-size", unscaledSize, "org.gnome.desktop.interface");
+ }
++#else
++void CXCursorManager::syncGsettings() {
++    ;
++}
++#endif
+diff --git a/src/managers/input/Eis.hpp b/src/managers/input/Eis.hpp
+index 5832e81..927ac3e 100644
+--- a/src/managers/input/Eis.hpp
++++ b/src/managers/input/Eis.hpp
+@@ -1,7 +1,31 @@
+ #pragma once
+ 
+-#include <libeis.h>
++#include <cstdint>
+ #include <string>
++#ifdef __saeos__
++// There is no libeis, so clients that capture input get no events.
++class CEis {
++  public:
++    CEis(std::string) {}
++
++    void startEmulating(int) {}
++    void stopEmulating() {}
++    void resetKeyboard() {}
++    void resetPointer() {}
++    void sendMotion(double, double) {}
++    void sendKey(uint32_t, bool) {}
++    void sendModifiers(uint32_t, uint32_t, uint32_t, uint32_t) {}
++    void sendButton(uint32_t, bool) {}
++    void sendScrollDelta(double, double) {}
++    void sendScrollDiscrete(int32_t, int32_t) {}
++    void sendScrollStop(bool, bool) {}
++    void sendPointerFrame() {}
++    int  getFileDescriptor() {
++        return -1;
++    }
++};
++#else
++#include <libeis.h>
+ #include <wayland-server-core.h>
+ 
+ /*
+@@ -60,3 +84,4 @@ class CEis {
+ 
+     wl_event_source* m_eventSource = nullptr;
+ };
++#endif
+diff --git a/src/managers/input/InputManager.cpp b/src/managers/input/InputManager.cpp
+index b39f439..d90bdfb 100644
+--- a/src/managers/input/InputManager.cpp
++++ b/src/managers/input/InputManager.cpp
+@@ -1329,7 +1329,7 @@ void CInputManager::setupMouse(SP<IPointer> mauz) {
+         LOG(Log::ERR, "Mouse had no name???"); // logic error
+     }
+ 
+-    if (mauz->aq() && mauz->aq()->getLibinputHandle()) {
++    if (HAS_LIBINPUT && mauz->aq() && mauz->aq()->getLibinputHandle()) {
+         const auto LIBINPUTDEV = mauz->aq()->getLibinputHandle();
+ 
+         LOG(Log::DEBUG, "New mouse has libinput sens {:.2f} ({:.2f}) with accel profile {} ({})", libinput_device_config_accel_get_speed(LIBINPUTDEV),
+@@ -1366,7 +1366,7 @@ void CInputManager::setPointerConfigs() {
+                 m->m_connected = false;
+             }
+ 
+-            if (m->aq() && m->aq()->getLibinputHandle()) {
++            if (HAS_LIBINPUT && m->aq() && m->aq()->getLibinputHandle()) {
+                 const auto LIBINPUTDEV = m->aq()->getLibinputHandle();
+                 const auto mode        = ENABLED ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED;
+                 if (libinput_device_config_send_events_get_mode(LIBINPUTDEV) != mode)
+@@ -1383,7 +1383,7 @@ void CInputManager::setPointerConfigs() {
+         else
+             m->m_scrollFactor = std::nullopt;
+ 
+-        if (m->aq() && m->aq()->getLibinputHandle()) {
++        if (HAS_LIBINPUT && m->aq() && m->aq()->getLibinputHandle()) {
+             const auto LIBINPUTDEV = m->aq()->getLibinputHandle();
+ 
+             double     touchw = 0, touchh = 0;
+@@ -2027,7 +2027,7 @@ void CInputManager::newTouchDevice(SP<Aquamarine::ITouch> pDevice) {
+ 
+ void CInputManager::setTouchDeviceConfigs(SP<ITouch> dev) {
+     auto setConfig = [](SP<ITouch> PTOUCHDEV) -> void {
+-        if (PTOUCHDEV->aq() && PTOUCHDEV->aq()->getLibinputHandle()) {
++        if (HAS_LIBINPUT && PTOUCHDEV->aq() && PTOUCHDEV->aq()->getLibinputHandle()) {
+             const auto LIBINPUTDEV = PTOUCHDEV->aq()->getLibinputHandle();
+ 
+             const auto ENABLED = Config::mgr()->getDeviceInt(PTOUCHDEV->m_hlName, "enabled", "input:touchdevice:enabled");
+@@ -2078,7 +2078,7 @@ void CInputManager::setTabletConfigs() {
+     for (auto const& t : m_tablets) {
+         t->m_enabled = Config::mgr()->getDeviceInt(t->m_hlName, "enabled", "input:tablet:enabled") != 0;
+ 
+-        if (t->aq()->getLibinputHandle()) {
++        if (HAS_LIBINPUT && t->aq()->getLibinputHandle()) {
+             const auto NAME        = t->m_hlName;
+             const auto LIBINPUTDEV = t->aq()->getLibinputHandle();
+ 
+@@ -2125,6 +2125,7 @@ void CInputManager::setTabletConfigs() {
+ }
+ 
+ void CInputManager::setTabletToolConfigs() {
++#if HAS_LIBINPUT
+     for (auto const& t : m_tabletTools) {
+         if (t->aq()->getLibinputTool()) {
+             const auto NAME         = t->m_hlName;
+@@ -2146,6 +2147,7 @@ void CInputManager::setTabletToolConfigs() {
+                 PRESSURE_RANGE_MAX < 0.0 ? libinput_tablet_tool_config_pressure_range_get_default_maximum(LIBINPUTTOOL) : PRESSURE_RANGE_MAX);
+         }
+     }
++#endif
+ }
+ 
+ void CInputManager::newSwitch(SP<Aquamarine::ISwitch> pDevice) {
+diff --git a/src/managers/permissions/DynamicPermissionManager.cpp b/src/managers/permissions/DynamicPermissionManager.cpp
+index dbe6fd8..3151878 100644
+--- a/src/managers/permissions/DynamicPermissionManager.cpp
++++ b/src/managers/permissions/DynamicPermissionManager.cpp
+@@ -273,8 +273,7 @@ void CDynamicPermissionManager::askForPermission(wl_client* client, const std::s
+     } else
+         options = {DENY, ALLOW};
+ 
+-    rule->m_dialogBox             = CAsyncDialogBox::create(I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_TITLE), description, options);
+-    rule->m_dialogBox->m_priority = true;
++    rule->m_dialogBox = CAsyncDialogBox::create(I18n::i18nEngine()->localize(I18n::TXT_KEY_PERMISSION_TITLE), description, options);
+ 
+     if (!rule->m_dialogBox) {
+         LOG(Log::ERR, "CDynamicPermissionManager::askForPermission: hyprland-guiutils likely missing, cannot ask! Disabling permission control...");
+@@ -282,6 +281,8 @@ void CDynamicPermissionManager::askForPermission(wl_client* client, const std::s
+         return;
+     }
+ 
++    rule->m_dialogBox->m_priority = true;
++
+     rule->m_promise = rule->m_dialogBox->open();
+     rule->m_promise->then([r = WP<CDynamicPermissionRule>(rule), binaryPath, ALLOW, ALLOW_AND_REMEMBER, ALLOW_ONCE, DENY](SP<CPromiseResult<std::string>> pr) {
+         if (!r)
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 7775fca..a1b58d5 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -272,7 +272,12 @@ void CMonitor::onConnect(bool noRule) {
+     m_shortDescription = trim(std::format("{} {} {}", m_output->make, m_output->model, m_output->serial));
+     std::erase(m_shortDescription, ',');
+ 
+-    if (m_output->getBackend()->type() != Aquamarine::AQ_BACKEND_DRM)
++#ifdef __saeos__
++    const bool REAL = m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_SAEOS;
++#else
++    const bool REAL = m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_DRM;
++#endif
++    if (!REAL)
+         m_createdByUser = true; // should be true. WL and Headless backends should be addable / removable
+ 
+     // get monitor rule that matches
+@@ -306,12 +311,14 @@ void CMonitor::onConnect(bool noRule) {
+     if (m_output->nonDesktop) {
+         LOG(Log::DEBUG, "Not configuring non-desktop output");
+ 
++#ifndef __saeos__
+         for (auto& [name, lease] : PROTO::lease) {
+             if (!lease || m_output->getBackend() != lease->getBackend())
+                 continue;
+ 
+             lease->offer(m_self.lock());
+         }
++#endif
+ 
+         return;
+     }
+diff --git a/src/protocols/DRMLease.cpp b/src/protocols/DRMLease.cpp
+index 61433df..f411fca 100644
+--- a/src/protocols/DRMLease.cpp
++++ b/src/protocols/DRMLease.cpp
+@@ -1,3 +1,5 @@
++// The SaeOS backend has no connectors to lease.
++#ifndef __saeos__
+ #include "DRMLease.hpp"
+ #include "../Compositor.hpp"
+ #include "../output/Monitor.hpp"
+@@ -363,3 +365,4 @@ SP<Aquamarine::IBackendImplementation> CDRMLeaseProtocol::getBackend() {
+ bool CDRMLeaseProtocol::good() {
+     return m_success;
+ }
++#endif
+diff --git a/src/protocols/InputCapture.cpp b/src/protocols/InputCapture.cpp
+index 648de57..afbe29f 100644
+--- a/src/protocols/InputCapture.cpp
++++ b/src/protocols/InputCapture.cpp
+@@ -22,7 +22,9 @@
+ #include <hyprlang.hpp>
+ #include <hyprutils/memory/SharedPtr.hpp>
+ #include <hyprutils/os/FileDescriptor.hpp>
++#ifndef __saeos__
+ #include <libeis.h>
++#endif
+ #include <optional>
+ #include <string>
+ 
+diff --git a/src/protocols/types/DMABuffer.cpp b/src/protocols/types/DMABuffer.cpp
+index 76aa172..229c5e3 100644
+--- a/src/protocols/types/DMABuffer.cpp
++++ b/src/protocols/types/DMABuffer.cpp
+@@ -95,7 +95,7 @@ std::vector<CFileDescriptor> CDMABuffer::exportSyncFiles() {
+     if (!good())
+         return {};
+ 
+-#ifndef __linux__
++#if !defined(__linux__) && !defined(__saeos__)
+     return {};
+ #else
+     std::vector<CFileDescriptor> syncFds;
+diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
+index cb2801c..0a90fa2 100644
+--- a/src/render/OpenGL.cpp
++++ b/src/render/OpenGL.cpp
+@@ -390,7 +390,7 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
+ 
+     LOG(Log::DEBUG, "Supported EGL display extensions: ({}) {}", std::ranges::count(EGLEXTENSIONS_DISPLAY, ' '), EGLEXTENSIONS_DISPLAY);
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__saeos__)
+     m_exts.EGL_ANDROID_native_fence_sync_ext = EGLEXTENSIONS_DISPLAY.contains("EGL_ANDROID_native_fence_sync");
+ 
+     if (!m_exts.EGL_ANDROID_native_fence_sync_ext)
+diff --git a/src/xwayland/XWM.cpp b/src/xwayland/XWM.cpp
+index 9f081e5..9e63e37 100644
+--- a/src/xwayland/XWM.cpp
++++ b/src/xwayland/XWM.cpp
+@@ -2,9 +2,9 @@
+ #include <cstdint>
+ #include <memory>
+ #include <string>
++#ifndef NO_XWAYLAND
+ #include <xcb/xfixes.h>
+ #include <xcb/xproto.h>
+-#ifndef NO_XWAYLAND
+ 
+ #include <fcntl.h>
+ #include <cstring>
+diff --git a/start/src/helpers/Nix.cpp b/start/src/helpers/Nix.cpp
+index da66183..b0444d2 100644
+--- a/start/src/helpers/Nix.cpp
++++ b/start/src/helpers/Nix.cpp
+@@ -10,7 +10,9 @@
+ #include <hyprutils/os/Process.hpp>
+ #include <hyprutils/os/File.hpp>
+ 
++#ifndef __saeos__
+ #include <glaze/glaze.hpp>
++#endif
+ 
+ using namespace Hyprutils::String;
+ using namespace Hyprutils::OS;
+@@ -88,6 +90,7 @@ bool Nix::shouldUseNixGL() {
+     if (g_state->noNixGl)
+         return false;
+ 
++#ifndef __saeos__
+     // check if installed hyprland is nix'd
+     CProcess proc("Hyprland", {"--version-json"});
+     if (!proc.runSync()) {
+@@ -120,6 +123,7 @@ bool Nix::shouldUseNixGL() {
+         // we are not on nix / no nix opengl driver
+         return true;
+     }
++#endif
+ 
+     return false;
+ }

@@ -7,8 +7,15 @@ SPDX-FileCopyrightText = "2026 Sreehari Anil"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 
+# The animations of the config are those of Hyprland's example.
 [[annotations]]
-path = ["hypr/aquamarine.patch", "hypr/aquamarine/**"]
+path = ["hypr/hyprland.patch", "hypr/hyprland.lua"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2022-2026 vaxerski", "2026 Sreehari Anil"]
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["hypr/aquamarine.patch", "hypr/aquamarine/**", "hypr/hyprgraphics.patch", "hypr/hyprcursor.patch"]
 precedence = "override"
 SPDX-FileCopyrightText = ["2024 Hypr Development", "2026 Sreehari Anil"]
 SPDX-License-Identifier = "BSD-3-Clause"
