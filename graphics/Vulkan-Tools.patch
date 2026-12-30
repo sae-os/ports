@@ -1,0 +1,149 @@
+--- a/cube/cube.c
++++ b/cube/cube.c
+@@ -44,7 +44,7 @@
+ #include "xcb_loader.h"
+ #endif
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR)
+-#include <linux/input.h>
++#include <linux/input-event-codes.h>
+ #include "wayland_loader.h"
+ #endif
+ 
+@@ -1139,6 +1139,17 @@ void DemoUpdateTargetIPD(struct demo *demo) {
+     }
+ }
+ 
++// A compositor that exits takes the surface with it, so nothing can be recreated.
++static bool demo_display_lost(struct demo *demo, VkResult err) {
++#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
++    if (err < 0 && demo->wayland_display && wl_display_dispatch_pending(demo->wayland_display) < 0) {
++        demo->quit = true;
++        return true;
++    }
++#endif
++    return false;
++}
++
+ static void demo_draw(struct demo *demo) {
+     VkResult U_ASSERT_ONLY err;
+ 
+@@ -1151,6 +1162,12 @@ static void demo_draw(struct demo *demo) {
+         err = vkAcquireNextImageKHR(demo->device, demo->swapchain, UINT64_MAX, demo->image_acquired_semaphores[demo->frame_index],
+                                     VK_NULL_HANDLE, &demo->current_buffer);
+ 
++        if (demo_display_lost(demo, err)) {
++            // demo_cleanup() waits for this fence, which was just reset.
++            err = vkQueueSubmit(demo->graphics_queue, 0, NULL, demo->fences[demo->frame_index]);
++            assert(!err);
++            return;
++        }
+         if (err == VK_ERROR_OUT_OF_DATE_KHR) {
+             // demo->swapchain is out of date (e.g. the window was resized) and
+             // must be recreated:
+@@ -1306,6 +1323,7 @@ static void demo_draw(struct demo *demo) {
+     demo->frame_index %= FRAME_LAG;
+     demo->first_swapchain_frame = false;
+ 
++    if (demo_display_lost(demo, err)) return;
+     if (err == VK_ERROR_OUT_OF_DATE_KHR) {
+         // demo->swapchain is out of date (e.g. the window was resized) and
+         // must be recreated:
+@@ -2955,18 +2973,18 @@ static void demo_run(struct demo *demo) {
+ 
+         if (demo->pause) {
+             // block and wait for input
+-            wl_display_dispatch(demo->wayland_display);
++            if (wl_display_dispatch(demo->wayland_display) < 0) break;
+         } else {
+             // Lock the display event queue in case the driver is doing something on another thread
+             // while we wait, keep pumping events
+             while (wl_display_prepare_read(demo->wayland_display) != 0) {
+-                wl_display_dispatch_pending(demo->wayland_display);
++                if (wl_display_dispatch_pending(demo->wayland_display) < 0) return;
+             }
+             // Actually do the read from the socket
+-            wl_display_read_events(demo->wayland_display);
++            if (wl_display_read_events(demo->wayland_display) < 0) break;
+ 
+             // Pump events
+-            wl_display_dispatch_pending(demo->wayland_display);
++            if (wl_display_dispatch_pending(demo->wayland_display) < 0) break;
+ 
+             demo_draw(demo);
+             demo->curFrame++;
+@@ -5033,7 +5051,7 @@ void android_main(struct android_app *app) {
+         }
+     }
+ }
+-#elif defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__QNX__) || defined(__GNU__)
++#elif defined(__saeos__) || defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__QNX__) || defined(__GNU__)
+ int main(int argc, char **argv) {
+     struct demo demo;
+ 
+--- a/vulkaninfo/vulkaninfo.cpp
++++ b/vulkaninfo/vulkaninfo.cpp
+@@ -1162,7 +1162,7 @@ int main(int argc, char **argv) {
+     std::ostream *out = &std_out;
+ 
+     // if any essential vulkan call fails, it throws an exception
+-    try {
++    {
+         AppInstance instance = {};
+         SetupWindowExtensions(instance);
+ 
+@@ -1187,7 +1187,7 @@ int main(int argc, char **argv) {
+ #if defined(VULKANINFO_WSI_ENABLED)
+         for (auto &surface_extension : instance.surface_extensions) {
+             for (auto &gpu : gpus) {
+-                try {
++                {
+                     // check if the surface is supported by the physical device before adding it to the list
+                     VkBool32 supported = VK_FALSE;
+                     VkResult err = vkGetPhysicalDeviceSurfaceSupportKHR(gpu->phys_device, 0, surface_extension.surface, &supported);
+@@ -1195,9 +1195,6 @@ int main(int argc, char **argv) {
+ 
+                     surfaces.push_back(
+                         std::unique_ptr<AppSurface>(new AppSurface(instance, *gpu.get(), gpu->phys_device, surface_extension)));
+-                } catch (std::exception &e) {
+-                    std::cerr << "ERROR while creating surface for extension " << surface_extension.name << " : " << e.what()
+-                              << "\n";
+                 }
+             }
+         }
+@@ -1239,16 +1236,6 @@ int main(int argc, char **argv) {
+             surface_extension.destroy_window(instance);
+         }
+ #endif  // defined(VULKANINFO_WSI_ENABLED)
+-    } catch (std::exception &e) {
+-        // Print the error to stderr and leave all outputs in a valid state (mainly for json)
+-        std::cerr << "ERROR at " << e.what() << "\n";
+-        if (printer) {
+-            printer->FinishOutput();
+-        }
+-        return_code = 1;
+-
+-        // Call the printer's destructor before the file handle gets closed
+-        printer.reset(nullptr);
+     }
+ 
+ #ifdef _WIN32
+--- a/vulkaninfo/vulkaninfo.h
++++ b/vulkaninfo/vulkaninfo.h
+@@ -101,7 +101,7 @@ struct FileLineException : std::runtime_error {
+   private:
+     std::string msg;
+ };
+-#define THROW_ERR(arg) throw FileLineException(arg, __FILE__, __LINE__);
++#define THROW_ERR(arg) do { fprintf(stderr, "%s\n", FileLineException(arg, __FILE__, __LINE__).what()); exit(1); } while (0);
+ 
+ // Vulkan function error: Get name of function, file, line, and the error code returned by the function
+ struct VulkanException : std::runtime_error {
+@@ -114,7 +114,7 @@ struct VulkanException : std::runtime_error {
+   private:
+     std::string msg;
+ };
+-#define THROW_VK_ERR(func_name, err) throw VulkanException(func_name, __FILE__, __LINE__, err);
++#define THROW_VK_ERR(func_name, err) do { fprintf(stderr, "%s\n", VulkanException(func_name, __FILE__, __LINE__, err).what()); exit(1); } while (0);
+ 
+ #ifdef _WIN32
+ 

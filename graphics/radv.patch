@@ -1,0 +1,178 @@
+--- a/src/vulkan/meson.build
++++ b/src/vulkan/meson.build
+@@ -56,7 +56,9 @@
+ endif
+ if system_has_kms_drm and not with_platform_android
+   vulkan_wsi_deps += [dep_libdrm]
+-  vulkan_wsi_list += '-DVK_USE_PLATFORM_DISPLAY_KHR'
++  if host_machine.system() != 'saeos'
++    vulkan_wsi_list += '-DVK_USE_PLATFORM_DISPLAY_KHR'
++  endif
+ endif
+ if with_xlib_lease
+   vulkan_wsi_deps += [dep_xlib_xrandr]
+--- a/src/vulkan/wsi/meson.build
++++ b/src/vulkan/wsi/meson.build
+@@ -35,7 +35,7 @@
+   files_vulkan_wsi += files('wsi_common_metal.c', 'wsi_common_metal_layer.m')
+ endif
+ 
+-if system_has_kms_drm and not with_platform_android
++if system_has_kms_drm and not with_platform_android and host_machine.system() != 'saeos'
+   files_vulkan_wsi += files('wsi_common_display.c')
+ endif
+ 
+--- a/src/vulkan/runtime/vk_device.c
++++ b/src/vulkan/runtime/vk_device.c
+@@ -1,1 +1,2 @@
++#include "util/compiler.h"
+ /*
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+@@ -1225,6 +1225,23 @@
+    if (!queue_syncobj)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
++#ifdef __saeos__
++   /* Without Linux sync-file merging, retire the queue and all binary
++    * dependencies before publishing a completion for an empty submit. */
++   if (!ctx->ws->info.has_timeline_syncobj) {
++      int fd = ctx->ws->fd;
++      unsigned flags = DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL | DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT;
++      if (drmSyncobjWait(fd, &queue_syncobj, 1, INT64_MAX, flags, NULL))
++         return VK_ERROR_DEVICE_LOST;
++      for (unsigned i = 0; i < sem_info->wait.syncobj_count; ++i)
++         if (drmSyncobjWait(fd, &sem_info->wait.syncobj[i], 1, INT64_MAX, flags, NULL))
++            return VK_ERROR_DEVICE_LOST;
++      for (unsigned i = 0; i < sem_info->signal.syncobj_count; ++i)
++         if (drmSyncobjSignal(fd, &sem_info->signal.syncobj[i], 1))
++            return VK_ERROR_DEVICE_LOST;
++      return VK_SUCCESS;
++   }
++#endif
+    if (sem_info->wait.syncobj_count || sem_info->wait.timeline_syncobj_count) {
+       int fd;
+       ret = ac_drm_cs_syncobj_export_sync_file(ctx->ws->fd, queue_syncobj, &fd);
+@@ -1905,14 +1922,18 @@
+       if (r == -ENOMEM) {
+          fprintf(stderr, "radv/amdgpu: Not enough memory for command submission.\n");
+          result = VK_ERROR_OUT_OF_HOST_MEMORY;
++#ifdef ECANCELED
+       } else if (r == -ECANCELED) {
+          fprintf(stderr,
+                  "radv/amdgpu: The CS has been cancelled because the context is lost. This context is innocent.\n");
+          result = VK_ERROR_DEVICE_LOST;
++#endif
++#ifdef ENODATA
+       } else if (r == -ENODATA) {
+          fprintf(stderr, "radv/amdgpu: The CS has been cancelled because the context is lost. This context is guilty "
+                          "of a soft recovery.\n");
+          result = VK_ERROR_DEVICE_LOST;
++#endif
+       } else if (r == -ETIME) {
+          fprintf(stderr, "radv/amdgpu: The CS has been cancelled because the context is lost. This context is guilty "
+                          "of a hard recovery.\n");
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -776,11 +776,13 @@
+       .shaderFloat64 = true,
+       .shaderInt64 = true,
+       .shaderInt16 = true,
++#ifndef __saeos__
+       .sparseBinding = true,
+       .sparseResidencyBuffer = pdev->info.family >= CHIP_POLARIS10,
+       .sparseResidencyImage2D = pdev->info.family >= CHIP_POLARIS10,
+       .sparseResidencyImage3D = pdev->info.family >= CHIP_POLARIS10,
+       .sparseResidencyAliased = pdev->info.family >= CHIP_POLARIS10,
++#endif
+       .variableMultisampleRate = true,
+       .shaderResourceMinLod = true,
+       .shaderResourceResidency = true,
+@@ -963,8 +965,10 @@
+       .shaderSharedFloat64AtomicAdd = false,
+       .shaderImageFloat32Atomics = true,
+       .shaderImageFloat32AtomicAdd = false,
++#ifndef __saeos__
+       .sparseImageFloat32Atomics = true,
+       .sparseImageFloat32AtomicAdd = false,
++#endif
+ 
+       /* VK_EXT_4444_formats */
+       .formatA4R4G4B4 = true,
+@@ -972,7 +976,9 @@
+ 
+       /* VK_EXT_shader_image_atomic_int64 */
+       .shaderImageInt64Atomics = true,
++#ifndef __saeos__
+       .sparseImageInt64Atomics = true,
++#endif
+ 
+       /* VK_EXT_mutable_descriptor_type */
+       .mutableDescriptorType = true,
+@@ -1036,7 +1042,9 @@
+       .shaderSharedFloat32AtomicMinMax = true,
+       .shaderSharedFloat64AtomicMinMax = true,
+       .shaderImageFloat32AtomicMinMax = has_shader_image_float_minmax,
++#ifndef __saeos__
+       .sparseImageFloat32AtomicMinMax = has_shader_image_float_minmax,
++#endif
+ 
+       /* VK_KHR_present_id */
+       .presentId = pdev->vk.supported_extensions.KHR_present_id,
+@@ -1379,7 +1387,9 @@
+       .maxMemoryAllocationCount = UINT32_MAX,
+       .maxSamplerAllocationCount = 64 * 1024,
+       .bufferImageGranularity = 1,
++#ifndef __saeos__
+       .sparseAddressSpaceSize = RADV_MAX_MEMORY_ALLOCATION_SIZE, /* buffer max size */
++#endif
+       .maxBoundDescriptorSets = MAX_SETS,
+       .maxPerStageDescriptorSamplers = max_descriptor_set_size,
+       .maxPerStageDescriptorUniformBuffers = max_descriptor_set_size,
+@@ -1473,9 +1483,11 @@
+       .optimalBufferCopyOffsetAlignment = 1,
+       .optimalBufferCopyRowPitchAlignment = 1,
+       .nonCoherentAtomSize = 64,
++#ifndef __saeos__
+       .sparseResidencyNonResidentStrict = pdev->info.family >= CHIP_POLARIS10,
+       .sparseResidencyStandard2DBlockShape = pdev->info.family >= CHIP_POLARIS10,
+       .sparseResidencyStandard3DBlockShape = pdev->info.gfx_level >= GFX9,
++#endif
+ 
+       /* Vulkan 1.1 */
+       .driverID = VK_DRIVER_ID_MESA_RADV,
+@@ -2395,8 +2407,10 @@
+    idx = 0;
+    if (*pCount >= 1) {
+       VkQueueFlags gfx_flags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
++#ifndef __saeos__
+       if (!radv_sparse_queue_enabled(pdev))
+          gfx_flags |= VK_QUEUE_SPARSE_BINDING_BIT;
++#endif
+       *pQueueFamilyProperties[idx] = (VkQueueFamilyProperties){
+          .queueFlags = gfx_flags,
+          .queueCount = 1,
+@@ -2408,8 +2422,10 @@
+ 
+    if (pdev->info.ip[AMD_IP_COMPUTE].num_queues > 0 && !(instance->debug_flags & RADV_DEBUG_NO_COMPUTE_QUEUE)) {
+       VkQueueFlags compute_flags = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
++#ifndef __saeos__
+       if (!radv_sparse_queue_enabled(pdev))
+          compute_flags |= VK_QUEUE_SPARSE_BINDING_BIT;
++#endif
+       if (*pCount > idx) {
+          *pQueueFamilyProperties[idx] = (VkQueueFamilyProperties){
+             .queueFlags = compute_flags,
+--- a/src/amd/vulkan/radv_formats.c
++++ b/src/amd/vulkan/radv_formats.c
+@@ -1028,6 +1028,10 @@
+    }
+ 
+    /* Sparse resources with multi-planar formats are unsupported. */
++#ifdef __saeos__
++   if (info->flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT)
++      goto unsupported;
++#endif
+    if (info->flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT) {
+       if (vk_format_get_plane_count(format) > 1)
+          goto unsupported;
