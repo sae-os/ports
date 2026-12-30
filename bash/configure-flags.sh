@@ -1,9 +1,7 @@
 bash_configure_flags=(
     --without-bash-malloc
-    --disable-job-control
     --disable-command-timing
     --disable-process-substitution
     --disable-nls
-    --disable-multibyte
     --disable-net-redirections
 )

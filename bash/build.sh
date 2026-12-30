@@ -49,22 +49,13 @@ sed -i 's/| redox\*/| saeos* | redox*/' "$work/$name/support/config.sub"
 # The SDK declares clock_t in time.h and has no sys/times.h.
 sed -i '/checking for clock_t/,/bash_cv_type_clock_t=yes/s@#include <sys/times.h>@#include <time.h>@' "$work/$name/configure"
 sed -i '/BASH_CHECK_TYPE(clock_t/s@<sys/times.h>@<time.h>@' "$work/$name/configure.ac"
-# The no-job-control build uses sigprocmask and sigaction, not sigsuspend.
+# Bash uses sigprocmask and sigaction, not sigsuspend.
 sed -i 's/sigemptyset(\&ss); sigsuspend(\&ss);/sigemptyset(\&ss);/' \
     "$work/$name/configure" "$work/$name/aclocal.m4"
 # Opening /dev/tty already handles the controlling terminal on SaeOS.
 sed -i '/tty = (char \*)ttyname (fileno (stdin));/i #if defined (HAVE_TTYNAME)' "$work/$name/general.c"
 sed -i '/tty_fd = open (tty, O_RDWR|O_NONBLOCK);/a #endif' "$work/$name/general.c"
-# Bash's single-byte printf path uses a char and no multibyte limit.
-sed -i '/^  mb_cur_max = MB_CUR_MAX;/i #if defined (HANDLE_MULTIBYTE)' "$work/$name/builtins/printf.def"
-sed -i '/^  mb_cur_max = MB_CUR_MAX;/a #endif' "$work/$name/builtins/printf.def"
-sed -i 's/^  int temp, c;/  int temp;\n  char c;/' "$work/$name/builtins/printf.def"
 sed -i '/^#include <stdio.h>/a #include <strings.h>' "$work/$name/lib/readline/histsearch.c"
-# The glob matcher still consults the UTF-8 flag in its single-byte build.
-sed -i '/^#include "shmbutil.h"/a #if !defined (HANDLE_MULTIBYTE)\n# define locale_utf8locale 0\n#endif' \
-    "$work/$name/lib/glob/smatch.c"
-# Bash 5.3 has a stray colon in bashline.c's single-byte branch.
-sed -i 's/    rl_point++:/    rl_point++;/' "$work/$name/bashline.c"
 # Bundled libtermcap already defines PC/BC/UP; avoid -fno-common duplicates.
 sed -i 's/^char PC, \*BC, \*UP;/extern char PC, *BC, *UP;/' "$work/$name/lib/readline/terminal.c"
 # Use Bash's temporary-name fallback and preserve the shipped parser.
