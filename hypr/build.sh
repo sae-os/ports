@@ -17,22 +17,13 @@ mkdir -p "$distfiles" "$work/src"
 exec 9>"$work/.lock"
 flock 9
 
-fetch() {
-    local name=$1-$2.tar.gz temporary
-    [[ ! -f $distfiles/$name ]] || return 0
-    temporary=$(mktemp "$distfiles/$name.XXXXXX")
-    curl -4 --connect-timeout 20 --fail --show-error --silent --location \
-        "https://github.com/hyprwm/$1/archive/refs/tags/v$2.tar.gz" --output "$temporary"
-    mv -- "$temporary" "$distfiles/$name"
-}
-fetch hyprutils "$hyprutils"
-fetch aquamarine "$aquamarine"
+. "$port/common.sh"
+
+fetch_tag hyprutils "$hyprutils" hyprwm/hyprutils "v$hyprutils"
+fetch_tag aquamarine "$aquamarine" hyprwm/aquamarine "v$aquamarine"
 (cd "$distfiles" && sha256sum --quiet -c "$port/distfiles.sha256")
 
-hash_files() {
-    find "$@" -type f -print0 | sort -z | xargs -0 sha256sum
-}
-key=$({ "$SAEOS_CLANGXX" --version; hash_files "$port/build.sh" "$port/cross.cmake" \
+key=$({ "$SAEOS_CLANGXX" --version; hash_files "$port/build.sh" "$port/common.sh" "$port/cross.cmake" \
     "$port/distfiles.sha256" "$port/aquamarine.patch" "$port/aquamarine" \
     "$SAEOS_SDK/include" "$SAEOS_SDK/lib" "$SAEOS_CXX_STAGE" "$graphics/usr/lib" \
     "$graphics/usr/include"; } | sha256sum | cut -d' ' -f1)
@@ -43,25 +34,10 @@ rm -rf -- "$work/ready" "$work/src" "$work/build" "$SAEOS_SYSROOT"
 mkdir -p "$work/src" "$SAEOS_SYSROOT"
 cp -a "$graphics/usr" "$SAEOS_SYSROOT/"
 
-unpack() {
-    mkdir "$work/src/$1"
-    tar -xzf "$distfiles/$1-$2.tar.gz" --strip-components=1 -C "$work/src/$1"
-}
-build() {
-    local name=$1
-    shift
-    cmake -S "$work/src/$name" -B "$work/build/$name" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_TOOLCHAIN_FILE="$port/cross.cmake" -DCMAKE_INSTALL_PREFIX=/usr \
-        -DCMAKE_INSTALL_LIBDIR=lib "$@"
-    cmake --build "$work/build/$name"
-    DESTDIR=$SAEOS_SYSROOT cmake --install "$work/build/$name"
-    install -Dm644 "$work/src/$name/LICENSE" "$SAEOS_SYSROOT/usr/share/licenses/$name/LICENSE"
-}
-
-unpack hyprutils "$hyprutils"
+unpack hyprutils "hyprutils-$hyprutils.tar.gz"
 build hyprutils
 
-unpack aquamarine "$aquamarine"
+unpack aquamarine "aquamarine-$aquamarine.tar.gz"
 patch -d "$work/src/aquamarine" -p1 < "$port/aquamarine.patch"
 cp -r "$port/aquamarine/." "$work/src/aquamarine/"
 build aquamarine -DAQ_LINUX_BACKENDS=OFF -DAQ_SAEOS_BACKEND=ON
