@@ -23,5 +23,11 @@ Base* make_other();
 [[noreturn]] void throw_boom(int depth);
 extern int guards;
 
+// In plugin.cpp, which dlopen loads.
+struct Plugin {
+    virtual ~Plugin() = default;
+    virtual std::string greet(const std::string& name) = 0;
+};
+
 // In call.cpp.
 bool call(const std::function<void()>& function, int& cleaned);

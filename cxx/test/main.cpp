@@ -22,6 +22,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <dlfcn.h>
+#include <link.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -244,8 +246,44 @@ static bool uncaught()
            WTERMSIG(status) == SIGABRT;
 }
 
-int main()
+static bool loaded(const std::string& path)
 {
+    return dl_iterate_phdr(
+        [](dl_phdr_info* info, std::size_t, void* wanted) -> int {
+            return *static_cast<const std::string*>(wanted) == info->dlpi_name;
+        },
+        const_cast<std::string*>(&path));
+}
+
+// dlclose destroys the objects of a library and unloads it.
+static bool unloading(const std::string& path)
+{
+    std::string destroyed;
+    for (int round = 0; round < 3; round++) {
+        void* library = dlopen(path.c_str(), RTLD_NOW);
+        if (!library)
+            return false;
+        destroyed.clear();
+        auto open = reinterpret_cast<Plugin* (*)(std::string*)>(dlsym(library, "open_plugin"));
+        std::unique_ptr<Plugin> plugin{open(&destroyed)};
+        if (!loaded(path) || plugin->greet("you") != "hello youc" || plugin->greet("you") != "from throw.so")
+            return false;
+        plugin.reset();
+        if (dlclose(library) || destroyed != "dcba" || loaded(path))
+            return false;
+    }
+    void* library = dlopen(path.c_str(), RTLD_NOW);
+    // The library uses this until the program exits.
+    auto& at_exit = *new std::string;
+    reinterpret_cast<Plugin* (*)(std::string*)>(dlsym(library, "open_plugin"))(&at_exit);
+    reinterpret_cast<void (*)()>(dlsym(library, "stay_loaded"))();
+    return !dlclose(library) && at_exit.empty() && loaded(path);
+}
+
+int main(int, char** argv)
+{
+    static std::string plugin =
+        std::string("/usr/lib/plugin-") + std::filesystem::path(argv[0]).filename().string() + ".so";
     test("static initializer", [] { return initialized == 5; });
     test("throw across libraries", cross_library_throw);
     test("catch by base", [] { return throws<std::exception>([] { throw_boom(3); }); });
@@ -272,6 +310,7 @@ int main()
     test("filesystem", filesystem);
     test("locales", locales);
     test("uncaught exception", uncaught);
+    test("unloading", [] { return unloading(plugin); });
     if (failures == 0)
         std::puts("saeos cxx runtime: PASS");
     return failures != 0;

@@ -33,6 +33,8 @@ for order in unwind-first libc-first; do
             -o "$dir/lib$library.so" "${first[@]}"
         entry "$dir/lib$library.so" "/usr/lib/lib$library-$order.so" >> "$manifest"
     done
+    cxx -shared "$port/plugin.cpp" "${first[@]}" "$dir/libthrow.so" -o "$dir/plugin.so"
+    entry "$dir/plugin.so" /usr/lib/plugin-$order.so >> "$manifest"
     cxx "$port/main.cpp" "${first[@]}" "$dir/libthrow.so" "$dir/libcall.so" -o "$dir/test"
     entry "$dir/test" "/test/$order" >> "$manifest"
 done
