@@ -29,31 +29,7 @@
  /*
 --- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
 +++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
-@@ -1225,6 +1225,23 @@
-    if (!queue_syncobj)
-       return VK_ERROR_OUT_OF_HOST_MEMORY;
- 
-+#ifdef __saeos__
-+   /* Without Linux sync-file merging, retire the queue and all binary
-+    * dependencies before publishing a completion for an empty submit. */
-+   if (!ctx->ws->info.has_timeline_syncobj) {
-+      int fd = ctx->ws->fd;
-+      unsigned flags = DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL | DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT;
-+      if (drmSyncobjWait(fd, &queue_syncobj, 1, INT64_MAX, flags, NULL))
-+         return VK_ERROR_DEVICE_LOST;
-+      for (unsigned i = 0; i < sem_info->wait.syncobj_count; ++i)
-+         if (drmSyncobjWait(fd, &sem_info->wait.syncobj[i], 1, INT64_MAX, flags, NULL))
-+            return VK_ERROR_DEVICE_LOST;
-+      for (unsigned i = 0; i < sem_info->signal.syncobj_count; ++i)
-+         if (drmSyncobjSignal(fd, &sem_info->signal.syncobj[i], 1))
-+            return VK_ERROR_DEVICE_LOST;
-+      return VK_SUCCESS;
-+   }
-+#endif
-    if (sem_info->wait.syncobj_count || sem_info->wait.timeline_syncobj_count) {
-       int fd;
-       ret = ac_drm_cs_syncobj_export_sync_file(ctx->ws->fd, queue_syncobj, &fd);
-@@ -1905,14 +1922,18 @@
+@@ -1905,14 +1905,18 @@
        if (r == -ENOMEM) {
           fprintf(stderr, "radv/amdgpu: Not enough memory for command submission.\n");
           result = VK_ERROR_OUT_OF_HOST_MEMORY;
