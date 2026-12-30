@@ -16,6 +16,14 @@ static constexpr unsigned int REFRESH_MHZ = 60000;
 static constexpr uint64_t     INTERVAL_NS = 1000000000000ULL / REFRESH_MHZ;
 static constexpr uint64_t     SLACK_NS    = 2000000;
 
+// From <linux/dma-buf.h>
+struct SImportSyncFile {
+    uint32_t flags;
+    int32_t  fd;
+};
+static constexpr uint32_t      SYNC_WRITE       = 2;
+static constexpr unsigned long IMPORT_SYNC_FILE = _IOW('b', 3, SImportSyncFile);
+
 Aquamarine::CSaeosOutput::CSaeosOutput(const std::string& name_, CWeakPointer<CSaeosBackend> backend_, uint32_t id_) : backend(backend_), id(id_) {
     name        = name_;
     description = "SaeOS display " + name;
@@ -202,8 +210,10 @@ bool Aquamarine::CSaeosOutput::supported(const COutputState::SInternalState& STA
         missing = "gamma tables";
     else if (STATE.ctm.getMatrix() != Mat3x3::identity().getMatrix())
         missing = "a color matrix";
-    else if (((COMMITTED & COutputState::AQ_OUTPUT_STATE_EXPLICIT_IN_FENCE) && STATE.explicitInFence >= 0) || (COMMITTED & COutputState::AQ_OUTPUT_STATE_EXPLICIT_OUT_FENCE))
+    else if (!supportsExplicit && (COMMITTED & COutputState::AQ_OUTPUT_STATE_EXPLICIT_IN_FENCE) && STATE.explicitInFence >= 0)
         missing = "explicit fences";
+    else if (COMMITTED & COutputState::AQ_OUTPUT_STATE_EXPLICIT_OUT_FENCE)
+        missing = "a fence for the end of a frame";
 
     if (missing)
         backend->backend->log(AQ_LOG_ERROR, std::format("saeos: {} does not support {}", name, missing));
@@ -252,6 +262,15 @@ bool Aquamarine::CSaeosOutput::commitState(bool onlyTest) {
             const SScanout FRAME = {.buffer = STATE.buffer, .modeID = *MODE_ID, .handle = handleFor(STATE.buffer, *MODE_ID)};
             if (!FRAME.handle)
                 return false;
+
+            // The kernel shows a buffer once all fences on it are done.
+            if (!onlyTest && (COMMITTED & COutputState::AQ_OUTPUT_STATE_EXPLICIT_IN_FENCE) && STATE.explicitInFence >= 0) {
+                SImportSyncFile request = {.flags = SYNC_WRITE, .fd = STATE.explicitInFence};
+                if (ioctl(STATE.buffer->dmabuf().fds[0], IMPORT_SYNC_FILE, &request) < 0) {
+                    backend->backend->log(AQ_LOG_ERROR, std::format("saeos: {} cannot wait for a fence: {}", name, strerror(errno)));
+                    return false;
+                }
+            }
 
             if (const int ERROR = present(FRAME, onlyTest); ERROR) {
                 // EACCES means that another VT took over, which the seat has yet to tell.

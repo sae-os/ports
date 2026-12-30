@@ -473,6 +473,8 @@ void Aquamarine::CSaeosBackend::connect(const SHead& head) {
     }
 
     backend->log(AQ_LOG_DEBUG, std::format("saeos: {} connected with {} modes, preferred size {}", output->name, output->modes.size(), head.size));
+    uint64_t timelines       = 0;
+    output->supportsExplicit = renderNode.isValid() && drmGetCap(renderNode.get(), DRM_CAP_SYNCOBJ_TIMELINE, &timelines) == 0 && timelines;
     outputs.emplace_back(output);
     output->swapchain = CSwapchain::create(allocator, self.lock());
     output->swapchain->reconfigure(SSwapchainOptions{.length = 0, .scanout = true, .scanoutOutput = output});

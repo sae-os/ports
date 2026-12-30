@@ -52,6 +52,10 @@ class IRenderer {
   public:
     virtual ~IRenderer()                                              = default;
     virtual bool draw(const SP<IBuffer>& buffer, const SScene& scene) = 0;
+    // For the drawing. The renderer keeps it until the next one.
+    virtual int fence() {
+        return -1;
+    }
 };
 
 class CCPURenderer : public IRenderer {
@@ -115,6 +119,7 @@ class CGLRenderer : public IRenderer {
         }
         if (gbm)
             gbm_device_destroy(gbm);
+        closeFence();
     }
 
     virtual bool draw(const SP<IBuffer>& buffer, const SScene& scene) {
@@ -130,9 +135,21 @@ class CGLRenderer : public IRenderer {
         glUniform3f(glGetUniformLocation(program, "cursor"), scene.cursor.x, scene.cursor.y, scene.button);
         glUniform1fv(glGetUniformLocation(program, "keys"), KEYS, scene.keys.data());
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        // The kernel waits for the drawing before it flips.
-        glFlush();
+        if (createSync) {
+            const EGLSyncKHR SYNC = createSync(display, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+            glFlush();
+            closeFence();
+            drawn = dupFence(display, SYNC);
+            destroySync(display, SYNC);
+            if (drawn < 0)
+                return false;
+        } else // the kernel still waits for the drawing before it flips
+            glFlush();
         return glGetError() == GL_NO_ERROR;
+    }
+
+    virtual int fence() {
+        return drawn;
     }
 
   private:
@@ -142,12 +159,22 @@ class CGLRenderer : public IRenderer {
         CHyprSignalListener destroyed;
     };
 
-    gbm_device*                         gbm     = nullptr;
-    EGLDisplay                          display = EGL_NO_DISPLAY;
-    EGLContext                          context = EGL_NO_CONTEXT;
-    GLuint                              program = 0;
-    std::map<IBuffer*, STarget>         targets;
-    PFNEGLCREATEIMAGEKHRPROC            createImage  = nullptr;
+    gbm_device*                       gbm     = nullptr;
+    EGLDisplay                        display = EGL_NO_DISPLAY;
+    EGLContext                        context = EGL_NO_CONTEXT;
+    GLuint                            program = 0;
+    std::map<IBuffer*, STarget>       targets;
+    PFNEGLCREATEIMAGEKHRPROC          createImage = nullptr;
+    PFNEGLCREATESYNCKHRPROC           createSync  = nullptr;
+    PFNEGLDESTROYSYNCKHRPROC          destroySync = nullptr;
+    PFNEGLDUPNATIVEFENCEFDANDROIDPROC dupFence    = nullptr;
+    int                               drawn       = -1;
+
+    void                              closeFence() {
+        if (drawn >= 0)
+            close(drawn);
+        drawn = -1;
+    }
     PFNEGLDESTROYIMAGEKHRPROC           destroyImage = nullptr;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC imageTexture = nullptr;
 
@@ -234,6 +261,12 @@ class CGLRenderer : public IRenderer {
         context                             = eglCreateContext(display, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, VERSION.data());
         if (context == EGL_NO_CONTEXT || !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context))
             return false;
+
+        if (const char* const EXTENSIONS = eglQueryString(display, EGL_EXTENSIONS); EXTENSIONS && strstr(EXTENSIONS, "EGL_ANDROID_native_fence_sync")) {
+            createSync  = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
+            destroySync = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
+            dupFence    = (PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
+        }
 
         const GLuint VERTEX   = compile(GL_VERTEX_SHADER, R"(#version 300 es
 void main() {
@@ -332,8 +365,9 @@ class CDemo {
 
         loop();
         const auto SECONDS = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-        printf("aq-demo: %d frames in %.1f s, %d failed, %d refused, %d dropped, %d zero-copy, %d late, longest gap %.1f ms, %d switches, %d wakeups\n", shown, SECONDS, failed,
-               refused, dropped, zeroCopy, late, longestGap, switches, wakeups);
+        printf("aq-demo: %d frames in %.1f s, %d failed, %d refused, %d dropped, %d zero-copy, %d late, %d with a fence (%d still drawing), longest gap %.1f ms, %d switches, %d "
+               "wakeups\n",
+               shown, SECONDS, failed, refused, dropped, zeroCopy, late, fenced, early, longestGap, switches, wakeups);
         fflush(stdout);
 
         monitors.clear();
@@ -357,7 +391,7 @@ class CDemo {
     SScene                                 scene;
     std::chrono::steady_clock::time_point  started;
     bool                                   quit = false, retry = false;
-    int                                    shown = 0, failed = 0, refused = 0, zeroCopy = 0, dropped = 0, late = 0, switches = 0, wakeups = 0;
+    int                                    shown = 0, failed = 0, refused = 0, zeroCopy = 0, dropped = 0, late = 0, fenced = 0, early = 0, switches = 0, wakeups = 0;
     double                                 longestGap = 0, lastPresent = 0;
 
     void                                   loop() {
@@ -439,6 +473,12 @@ class CDemo {
             return;
         }
         m.output->state->setBuffer(BUFFER);
+        if (const int FENCE = renderer->fence(); FENCE >= 0 && m.output->supportsExplicit) {
+            m.output->state->setExplicitInFence(FENCE);
+            ++fenced;
+            pollfd state = {.fd = FENCE, .events = POLLIN};
+            early += poll(&state, 1, 0) == 0;
+        }
         if (!m.output->commit()) {
             m.output->swapchain->rollback();
             // Another VT can take over before the seat tells. Then no frame follows.
