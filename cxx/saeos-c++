@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Compile C++ for SaeOS with exceptions and the shared C++ runtime. build.sh
+# installs this at the top of its stage. SAEOS_SDK names the C SDK.
+set -euo pipefail
+stage="$(cd -- "$(dirname -- "$0")" && pwd)"
+sdk="${SAEOS_SDK:?}"
+clangxx="${SAEOS_CLANGXX:-clang++}"
+# libc++ wraps the C headers, so its own must be found first.
+flags=(--target=x86_64-unknown-linux-gnu -nostdinc -nostdinc++
+    -isystem "$stage/include/c++/v1" -isystem "$sdk/include"
+    -isystem "$("$clangxx" -print-resource-dir)/include"
+    -U__linux__ -U__linux -Ulinux -D__saeos__ -D__SAEOS_DYNAMIC__
+    -fPIC -funwind-tables -fno-stack-protector)
+mode=-pie
+for arg in "$@"; do
+    case "$arg" in
+        -c|-S|-E|-M|-MM|-fsyntax-only|--version|-dump*|-print-*)
+            exec "$clangxx" "${flags[@]}" "$@" ;;
+        -shared) mode=-shared ;;
+    esac
+done
+flags+=(-nostdlib -fuse-ld=lld "$mode" -L"$stage/lib" -L"$sdk/lib")
+if [[ "$mode" = -pie ]]; then
+    flags+=("$sdk/lib/Scrt1.o" -Wl,--dynamic-linker=/lib/ld-saeos-x86_64.so.1)
+fi
+# Keep libunwind before libc, which exports _Unwind_* stubs.
+exec "$clangxx" "${flags[@]}" "$sdk/lib/crt-dso.o" \
+    -Wl,-z,now,-z,relro,--hash-style=both,--eh-frame-hdr,-rpath-link,"$stage/lib" \
+    "$@" -lc++ -lc++abi -lunwind "$stage/lib/saeos/libclang_rt.builtins.a" -lc

@@ -1,0 +1,26 @@
+# Build shared objects against the SaeOS SDK alone, using CMake's Linux rules.
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(CMAKE_C_COMPILER "$ENV{SAEOS_CLANG}")
+set(CMAKE_CXX_COMPILER "$ENV{SAEOS_CLANGXX}")
+set(CMAKE_ASM_COMPILER "$ENV{SAEOS_CLANG}")
+set(CMAKE_AR "$ENV{SAEOS_LLVM_AR}")
+set(CMAKE_RANLIB "$ENV{SAEOS_LLVM_RANLIB}")
+set(sdk "$ENV{SAEOS_SDK}")
+foreach(language C CXX ASM)
+    set(CMAKE_${language}_COMPILER_TARGET x86_64-unknown-linux-gnu)
+    set(CMAKE_${language}_FLAGS_INIT "-nostdinc -isystem \"${sdk}/include\" -isystem \"$ENV{SAEOS_CLANG_RESOURCE}/include\" -D__saeos__ -U__linux__ -U__linux -Ulinux -D__SAEOS_DYNAMIC__ -fPIC -funwind-tables -fno-stack-protector")
+endforeach()
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "-fuse-ld=lld -nostdlib -L\"${sdk}/lib\" \"${sdk}/lib/crt-dso.o\" -Wl,-z,now,-z,relro,-z,defs,--hash-style=both,--eh-frame-hdr")
+# Each library links those it needs first. libc comes last, because it exports
+# _Unwind_* stubs for programs without an unwinder.
+set(CMAKE_C_STANDARD_LIBRARIES_INIT "-lc \"$ENV{SAEOS_BUILTINS}\"")
+set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "${CMAKE_C_STANDARD_LIBRARIES_INIT}")
+set(CMAKE_FIND_ROOT_PATH "${sdk}")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+# Versioned symbols keep callers off libc's stubs, whatever the search order.
+add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,unwind_shared>:-Wl,--version-script=${CMAKE_CURRENT_LIST_DIR}/libunwind.map>")

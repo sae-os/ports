@@ -1,0 +1,4 @@
+LIBUNWIND_1.0 {
+    global: _Unwind_*; unw_*; __unw_*; __register_frame*; __deregister_frame*;
+    local: *;
+};
