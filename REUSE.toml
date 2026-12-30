@@ -6,3 +6,9 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sreehari Anil"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
+
+[[annotations]]
+path = ["hypr/aquamarine.patch", "hypr/aquamarine/**"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2024 Hypr Development", "2026 Sreehari Anil"]
+SPDX-License-Identifier = "BSD-3-Clause"

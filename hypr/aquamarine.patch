@@ -1,0 +1,292 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8558e2e..be7e45e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -18,25 +18,31 @@ set(PREFIX ${CMAKE_INSTALL_PREFIX})
+ set(INCLUDE ${CMAKE_INSTALL_FULL_INCLUDEDIR})
+ set(LIBDIR ${CMAKE_INSTALL_FULL_LIBDIR})
+ 
++option(AQ_LINUX_BACKENDS "Build the DRM and Wayland backends" ON)
++option(AQ_SAEOS_BACKEND "Build the SaeOS backend. It replaces the Linux session"
++       OFF)
++if(AQ_LINUX_BACKENDS AND AQ_SAEOS_BACKEND)
++  message(FATAL_ERROR "The Linux and SaeOS backends exclude each other")
++endif()
++
+ find_package(PkgConfig REQUIRED)
+-find_package(OpenGL REQUIRED COMPONENTS "GLES3")
+ find_package(Threads REQUIRED)
+-find_package(hyprwayland-scanner 0.4.0 REQUIRED)
+-pkg_check_modules(
+-  deps
+-  REQUIRED
+-  IMPORTED_TARGET
+-  libseat>=0.8.0
+-  libinput>=1.26.0
+-  wayland-client
+-  wayland-protocols
+-  hyprutils>=0.8.0
+-  pixman-1
+-  libdrm
+-  gbm
+-  libudev
+-  libdisplay-info
+-  hwdata)
++set(DEPS hyprutils>=0.8.0 pixman-1 libdrm gbm)
++if(AQ_LINUX_BACKENDS)
++  find_package(OpenGL REQUIRED COMPONENTS "GLES3")
++  find_package(hyprwayland-scanner 0.4.0 REQUIRED)
++  list(
++    APPEND
++    DEPS
++    libseat>=0.8.0
++    libinput>=1.26.0
++    wayland-client
++    wayland-protocols
++    libudev
++    libdisplay-info
++    hwdata)
++endif()
++pkg_check_modules(deps REQUIRED IMPORTED_TARGET ${DEPS})
+ 
+ configure_file(aquamarine.pc.in aquamarine.pc @ONLY)
+ 
+@@ -60,6 +66,13 @@ endif()
+ 
+ file(GLOB_RECURSE SRCFILES CONFIGURE_DEPENDS "src/*.cpp" "include/*.hpp")
+ file(GLOB_RECURSE PUBLIC_HEADERS CONFIGURE_DEPENDS "include/*.hpp")
++if(NOT AQ_LINUX_BACKENDS)
++  list(FILTER SRCFILES EXCLUDE REGEX
++       "src/(backend/(drm/.*|Session|Wayland)|allocator/DRMDumb)\\.cpp$")
++endif()
++if(NOT AQ_SAEOS_BACKEND)
++  list(FILTER SRCFILES EXCLUDE REGEX "/backend/(saeos/.*\\.cpp|Saeos\\.hpp)$")
++endif()
+ 
+ add_library(aquamarine SHARED ${SRCFILES})
+ if(deps_libinput_VERSION VERSION_GREATER_EQUAL "1.30")
+@@ -71,13 +84,21 @@ target_include_directories(
+   PRIVATE "./src" "./src/include" "./protocols" "${CMAKE_BINARY_DIR}")
+ set_target_properties(aquamarine PROPERTIES VERSION ${AQUAMARINE_VERSION}
+                                             SOVERSION 15)
+-target_link_libraries(aquamarine OpenGL::EGL OpenGL::GLES3 PkgConfig::deps Threads::Threads)
++target_link_libraries(aquamarine PkgConfig::deps Threads::Threads)
++if(AQ_LINUX_BACKENDS)
++  target_compile_definitions(aquamarine PRIVATE AQ_LINUX_BACKENDS)
++  target_link_libraries(aquamarine OpenGL::EGL OpenGL::GLES3)
++endif()
++if(AQ_SAEOS_BACKEND)
++  target_compile_definitions(aquamarine PRIVATE AQ_SAEOS_BACKEND)
++endif()
+ check_include_file("sys/timerfd.h" HAS_TIMERFD)
+ pkg_check_modules(epoll IMPORTED_TARGET epoll-shim)
+ if(NOT HAS_TIMERFD AND epoll_FOUND)
+   target_link_libraries(aquamarine PkgConfig::epoll)
+ endif()
+ 
++if(AQ_LINUX_BACKENDS)
+ # Protocols
+ pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+ message(STATUS "Found wayland-protocols at ${WAYLAND_PROTOCOLS_DIR}")
+@@ -129,10 +150,12 @@ if(NOT HWDATA_PNP_RESULT MATCHES 0)
+ endif()
+ 
+ configure_file(data/hwdata.hpp.in hwdata.hpp @ONLY)
++endif()
+ 
+ # tests
+ add_custom_target(tests)
+ 
++if(AQ_LINUX_BACKENDS)
+ add_executable(simpleWindow "tests/SimpleWindow.cpp")
+ target_link_libraries(simpleWindow PRIVATE PkgConfig::deps aquamarine)
+ add_test(
+@@ -140,6 +163,7 @@ add_test(
+   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests
+   COMMAND simpleWindow "simpleWindow")
+ add_dependencies(tests simpleWindow)
++endif()
+ 
+ add_executable(attachments "tests/Attachments.cpp")
+ target_link_libraries(attachments PRIVATE PkgConfig::deps aquamarine)
+@@ -158,6 +182,7 @@ add_test(
+   COMMAND output "output")
+ add_dependencies(tests output)
+ 
++if(AQ_LINUX_BACKENDS)
+ add_executable(commitThread "tests/CommitThread.cpp")
+ target_include_directories(commitThread PRIVATE "./src/backend/drm")
+ target_link_libraries(commitThread PRIVATE PkgConfig::deps aquamarine)
+@@ -166,6 +191,7 @@ add_test(
+   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/tests
+   COMMAND commitThread "commitThread")
+ add_dependencies(tests commitThread)
++endif()
+ 
+ # Installation
+ install(TARGETS aquamarine)
+diff --git a/include/aquamarine/allocator/Allocator.hpp b/include/aquamarine/allocator/Allocator.hpp
+index 2dc1ee5..1f7a8b3 100644
+--- a/include/aquamarine/allocator/Allocator.hpp
++++ b/include/aquamarine/allocator/Allocator.hpp
+@@ -17,6 +17,7 @@ namespace Aquamarine {
+     enum eAllocatorType {
+         AQ_ALLOCATOR_TYPE_GBM = 0,
+         AQ_ALLOCATOR_TYPE_DRM_DUMB,
++        AQ_ALLOCATOR_TYPE_SAEOS,
+     };
+ 
+     class IAllocator {
+diff --git a/include/aquamarine/backend/Backend.hpp b/include/aquamarine/backend/Backend.hpp
+index bd55c7c..3162f49 100644
+--- a/include/aquamarine/backend/Backend.hpp
++++ b/include/aquamarine/backend/Backend.hpp
+@@ -28,6 +28,7 @@ namespace Aquamarine {
+         AQ_BACKEND_DRM,
+         AQ_BACKEND_HEADLESS,
+         AQ_BACKEND_NULL,
++        AQ_BACKEND_SAEOS,
+     };
+ 
+     enum eBackendGPUDriver : uint32_t {
+diff --git a/include/aquamarine/backend/Session.hpp b/include/aquamarine/backend/Session.hpp
+index 431c971..13270c3 100644
+--- a/include/aquamarine/backend/Session.hpp
++++ b/include/aquamarine/backend/Session.hpp
+@@ -246,5 +246,6 @@ namespace Aquamarine {
+ 
+         friend class CSessionDevice;
+         friend class CLibinputDevice;
++        friend class CSaeosBackend;
+     };
+ };
+diff --git a/src/allocator/GBM.cpp b/src/allocator/GBM.cpp
+index 6f596b7..349dcb5 100644
+--- a/src/allocator/GBM.cpp
++++ b/src/allocator/GBM.cpp
+@@ -1,14 +1,19 @@
+ #include <algorithm>
+ #include <aquamarine/allocator/GBM.hpp>
+ #include <aquamarine/backend/Backend.hpp>
++#ifdef AQ_LINUX_BACKENDS
+ #include <aquamarine/backend/DRM.hpp>
++#endif
+ #include <aquamarine/allocator/Swapchain.hpp>
++#include <aquamarine/output/Output.hpp>
+ #include "FormatUtils.hpp"
+ #include "Shared.hpp"
+ #include <xf86drm.h>
+ #include <gbm.h>
+ #include <unistd.h>
++#ifdef AQ_LINUX_BACKENDS
+ #include "../backend/drm/Renderer.hpp"
++#endif
+ 
+ using namespace Aquamarine;
+ using namespace Hyprutils::Memory;
+@@ -246,12 +251,14 @@ Aquamarine::CGBMBuffer::CGBMBuffer(const SAllocatorBufferParams& params, Hypruti
+                             std::format("GBM: Allocated a new buffer with size {} and format {} with modifier 0x{:x} : {}", attrs.size, fourccToName(attrs.format), attrs.modifier,
+                                         drmModifierToName(attrs.modifier)));
+ 
++#ifdef AQ_LINUX_BACKENDS
+     if (params.scanout && !MULTIGPU && swapchain->backendImpl->type() == AQ_BACKEND_DRM) {
+         // clear the buffer using the DRM renderer to avoid uninitialized mem
+         auto impl = (CDRMBackend*)swapchain->backendImpl.get();
+         if (impl->rendererState.renderer)
+             impl->rendererState.renderer->clearBuffer(this);
+     }
++#endif
+ }
+ 
+ Aquamarine::CGBMBuffer::~CGBMBuffer() {
+diff --git a/src/backend/Backend.cpp b/src/backend/Backend.cpp
+index dbd7147..2bd8b96 100644
+--- a/src/backend/Backend.cpp
++++ b/src/backend/Backend.cpp
+@@ -1,7 +1,14 @@
+ #include <aquamarine/backend/Backend.hpp>
++#ifdef AQ_LINUX_BACKENDS
+ #include <aquamarine/backend/Wayland.hpp>
++#endif
+ #include <aquamarine/backend/Headless.hpp>
++#ifdef AQ_LINUX_BACKENDS
+ #include <aquamarine/backend/DRM.hpp>
++#endif
++#ifdef AQ_SAEOS_BACKEND
++#include <aquamarine/backend/Saeos.hpp>
++#endif
+ #include <aquamarine/backend/Null.hpp>
+ #include <aquamarine/allocator/GBM.hpp>
+ #include <hyprutils/os/FileDescriptor.hpp>
+@@ -40,6 +47,7 @@ static const char* backendTypeToName(eBackendType type) {
+         case AQ_BACKEND_DRM: return "drm";
+         case AQ_BACKEND_HEADLESS: return "headless";
+         case AQ_BACKEND_WAYLAND: return "wayland";
++        case AQ_BACKEND_SAEOS: return "saeos";
+         default: break;
+     }
+     return "invalid";
+@@ -75,6 +83,7 @@ Hyprutils::Memory::CSharedPointer<CBackend> Aquamarine::CBackend::create(const s
+     backend->log(AQ_LOG_DEBUG, "Creating an Aquamarine backend!");
+ 
+     for (auto const& b : backends) {
++#ifdef AQ_LINUX_BACKENDS
+         if (b.backendType == AQ_BACKEND_WAYLAND) {
+             auto ref = SP<CWaylandBackend>(new CWaylandBackend(backend));
+             backend->implementations.emplace_back(ref);
+@@ -89,7 +98,16 @@ Hyprutils::Memory::CSharedPointer<CBackend> Aquamarine::CBackend::create(const s
+             for (auto const& r : ref) {
+                 backend->implementations.emplace_back(r);
+             }
+-        } else if (b.backendType == AQ_BACKEND_HEADLESS) {
++        } else
++#endif
++#ifdef AQ_SAEOS_BACKEND
++        if (b.backendType == AQ_BACKEND_SAEOS) {
++            auto ref  = SP<CSaeosBackend>(new CSaeosBackend(backend));
++            ref->self = ref;
++            backend->implementations.emplace_back(ref);
++        } else
++#endif
++        if (b.backendType == AQ_BACKEND_HEADLESS) {
+             auto ref = SP<CHeadlessBackend>(new CHeadlessBackend(backend));
+             backend->implementations.emplace_back(ref);
+             ref->self = ref;
+@@ -161,6 +179,12 @@ bool Aquamarine::CBackend::start() {
+ 
+     // TODO: obviously change this when (if) we add different allocators.
+     for (auto const& b : implementations) {
++        if (b->type() == AQ_BACKEND_SAEOS) {
++            // it might not have a DRM node
++            primaryAllocator = b->preferredAllocator();
++            break;
++        }
++
+         if (b->drmFD() >= 0) {
+             auto fd = reopenDRMNode(b->drmFD());
+             if (fd < 0) {
+@@ -245,7 +269,7 @@ bool Aquamarine::CBackend::hasSession() {
+ 
+ std::vector<SDRMFormat> Aquamarine::CBackend::getPrimaryRenderFormats() {
+     for (auto const& b : implementations) {
+-        if (b->type() != AQ_BACKEND_DRM && b->type() != AQ_BACKEND_WAYLAND)
++        if (b->type() != AQ_BACKEND_DRM && b->type() != AQ_BACKEND_WAYLAND && b->type() != AQ_BACKEND_SAEOS)
+             continue;
+ 
+         return b->getRenderFormats();
+@@ -305,6 +329,7 @@ void Aquamarine::CBackend::dispatchIdle() {
+ }
+ 
+ void Aquamarine::CBackend::onNewGpu(std::string path) {
++#ifdef AQ_LINUX_BACKENDS
+     const auto primary    = std::ranges::find_if(implementations, [](SP<IBackendImplementation> value) { return value->type() == Aquamarine::AQ_BACKEND_DRM; });
+     const auto primaryDrm = primary != implementations.end() ? ((Aquamarine::CDRMBackend*)(*primary).get())->self.lock() : nullptr;
+ 
+@@ -323,6 +348,7 @@ void Aquamarine::CBackend::onNewGpu(std::string path) {
+ 
+     ref->onReady();        // Renderer created here
+     ref->recheckOutputs(); // Now we can recheck outputs
++#endif
+ }
+ 
+ // Yoinked from wlroots, render/allocator/allocator.c
