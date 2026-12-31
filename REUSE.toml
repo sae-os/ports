@@ -19,3 +19,9 @@ path = ["hypr/aquamarine.patch", "hypr/aquamarine/**", "hypr/hyprgraphics.patch"
 precedence = "override"
 SPDX-FileCopyrightText = ["2024 Hypr Development", "2026 Sreehari Anil"]
 SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "games/supertuxkart.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["2008-2016 William Ahern", "2006-2025 SuperTuxKart-Team", "2026 Sreehari Anil"]
+SPDX-License-Identifier = "MIT AND GPL-3.0-or-later"

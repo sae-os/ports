@@ -1,0 +1,48 @@
+diff --git a/lib/dnsc/dns.c b/lib/dnsc/dns.c
+index 39f0c6e..aca7b5b 100644
+--- a/lib/dnsc/dns.c
++++ b/lib/dnsc/dns.c
+@@ -8509,13 +8509,8 @@ static dns_error_t dns_ai_parseport(unsigned short *port, const char *serv, stru
+ 	char const* proto_name = NULL;
+ 	if (hints->ai_protocol)		// Zero means 'any protocol'.
+ 	{
+-		struct protoent* proto_ent = getprotobynumber(hints->ai_protocol);
+-		if (!proto_ent)
+-		{
+-			LEAVING("dns_ai_parseport() [error] 3.");
+-			return DNS_ESERVICE;	// Manual says "an error occurred but the value of errno is indeterminate". Perhaps an unknown protocol, so stop.
+-		}
+-		proto_name = proto_ent->p_name;
++		// SaeOS has no getprotobynumber.
++		proto_name = hints->ai_protocol == IPPROTO_UDP ? "udp" : "tcp";
+ 		CALLING1("getprotobynumber(%d) returned \"%s\"\n", hints->ai_protocol, proto_name);
+ 	}
+ 	struct servent* serv_ent = getservbyname(serv, proto_name);
+diff --git a/src/config/user_config.hpp b/src/config/user_config.hpp
+--- a/src/config/user_config.hpp
++++ b/src/config/user_config.hpp
+@@ -613,19 +613,19 @@
+         PARAM_DEFAULT( GroupUserConfigParam("Video", "Video Settings") );
+ 
+     PARAM_PREFIX IntUserConfigParam         m_real_width
+-            PARAM_DEFAULT(  IntUserConfigParam(1024, "real_width", &m_video_group,
++            PARAM_DEFAULT(  IntUserConfigParam(1280, "real_width", &m_video_group,
+                                             "Screen/window real width in pixels before high dpi is applied") );
+     PARAM_PREFIX IntUserConfigParam         m_real_height
+-            PARAM_DEFAULT(  IntUserConfigParam(768, "real_height", &m_video_group,
++            PARAM_DEFAULT(  IntUserConfigParam(720, "real_height", &m_video_group,
+                                            "Screen/window real height in pixels before high dpi is applied") );
+     PARAM_PREFIX IntUserConfigParam         m_width
+-            PARAM_DEFAULT(  IntUserConfigParam(1024, "width", &m_video_group,
++            PARAM_DEFAULT(  IntUserConfigParam(1280, "width", &m_video_group,
+                                             "Screen/window width in pixels, this value should not be edited") );
+     PARAM_PREFIX IntUserConfigParam         m_height
+-            PARAM_DEFAULT(  IntUserConfigParam(768, "height", &m_video_group,
++            PARAM_DEFAULT(  IntUserConfigParam(720, "height", &m_video_group,
+                                            "Screen/window height in pixels, this value should not be edited") );
+     PARAM_PREFIX BoolUserConfigParam        m_fullscreen
+-            PARAM_DEFAULT(  BoolUserConfigParam(false, "fullscreen",
++            PARAM_DEFAULT(  BoolUserConfigParam(true, "fullscreen",
+                                                 &m_video_group) );
+     PARAM_PREFIX IntUserConfigParam         m_prev_real_width
+             PARAM_DEFAULT(  IntUserConfigParam(1024, "prev_real_width",
