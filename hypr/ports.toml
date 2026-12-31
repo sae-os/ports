@@ -1,0 +1,25 @@
+[hyprland]
+name = "Hyprland"
+category = "Desktop"
+build = ["hyprland-wallpaper"]
+requires = ["foot", "polaris"]
+prefix = "target/hyprland/sysroot/usr"
+programs = ["Hyprland", "start-hyprland", "hyprctl"]
+libraries = ["target/hyprland/sysroot/usr/lib", "target/cxx/stage/lib"]
+files = [
+ ["target/cxx/stage/share/licenses", "/usr/share/licenses/cxx"],
+ ["sources/ports/hypr/hyprland.lua", "/etc/xdg/hypr/hyprland.lua"],
+ ["target/hyprland/wall1.png", "/usr/share/hypr/wall1.png"],
+ ["target/hyprland/sysroot/usr/share/hypr/lockdead*.png", "/usr/share/hypr/"],
+ ["target/hyprland/sysroot/usr/share/licenses", "/usr/share/licenses"],
+]
+
+[grim]
+name = "Grim screenshot utility"
+category = "Applications"
+build = ["hyprland-ports"]
+requires = ["wayland"]
+prefix = "target/hyprland/sysroot/usr"
+programs = ["grim"]
+libraries = ["target/hyprland/sysroot/usr/lib"]
+files = [["target/hyprland/sysroot/usr/share/licenses/grim", "/usr/share/licenses/grim"]]

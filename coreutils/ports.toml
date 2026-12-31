@@ -1,0 +1,11 @@
+[coreutils]
+name = "GNU Coreutils"
+category = "Utilities"
+requires = ["libc"]
+build = ["coreutils-port"]
+replace_base = ["ls", "cat", "echo", "mkdir", "rm", "mv", "ln", "sync", "stat", "true", "false", "sleep", "id"]
+files = [
+ ["target/saeos-ports/coreutils-bin/bin", "/bin"],
+ ["target/saeos-ports/coreutils-bin/libexec", "/usr/libexec"],
+ ["target/saeos-ports/coreutils-bin/COPYING", "/usr/share/licenses/coreutils/COPYING"],
+]

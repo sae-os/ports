@@ -1,0 +1,11 @@
+[procps]
+name = "procps-ng ps"
+category = "Utilities"
+requires = ["libc"]
+features = ["procfs"]
+build = ["procps-port"]
+replace_base = ["ps"]
+files = [
+ ["target/saeos-ports/procps/bin/ps", "/bin/ps"],
+ ["target/saeos-ports/procps/COPYING*", "/usr/share/licenses/procps-ng/"],
+]

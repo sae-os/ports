@@ -1,0 +1,9 @@
+[gnu-utils]
+name = "GNU shell utilities"
+category = "Utilities"
+requires = ["libc"]
+build = ["gnu-utils-port"]
+files = [
+ ["target/saeos-ports/gnu-utils-bin/bin", "/bin"],
+ ["target/saeos-ports/gnu-utils-bin/licenses", "/usr/share/licenses"],
+]

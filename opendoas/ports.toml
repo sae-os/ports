@@ -1,0 +1,10 @@
+[doas]
+name = "OpenDoas"
+category = "Utilities"
+requires = ["libc"]
+build = ["doas-port"]
+files = [
+ ["target/saeos-ports/opendoas/bin/doas", "/bin/doas", 0o4755],
+ ["configs/doas.conf", "/etc/doas.conf", 0o600],
+ ["target/saeos-ports/opendoas/LICENSE", "/usr/share/licenses/opendoas/LICENSE"],
+]

@@ -1,0 +1,11 @@
+[openssl]
+name = "OpenSSL command line and CA certificates"
+category = "Applications"
+build = ["openssl-port", "openssl-ca"]
+files = [
+ ["target/saeos-ports/bin/openssl", "/bin/openssl"],
+ ["target/saeos-ports/openssl/LICENSE.txt", "/usr/share/licenses/openssl/LICENSE.txt"],
+ ["sources/ports/openssl/openssl.cnf", "/etc/ssl/openssl.cnf"],
+ ["target/saeos-ports/distfiles/cacert-2026-12-03.pem", "/etc/ssl/cert.pem"],
+ ["target/saeos-ports/distfiles/cacert-2026-12-03.pem", "/etc/ssl/certs/ca-certificates.crt"],
+]

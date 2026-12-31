@@ -1,0 +1,25 @@
+[sway]
+name = "Sway"
+category = "Desktop"
+requires = ["foot"]
+prefix = "target/desktop/sysroot/usr"
+programs = ["sway", "swaymsg"]
+files = [["sources/ports/desktop/sway.conf", "/etc/sway/config"]]
+
+[foot]
+name = "Foot terminal"
+category = "Applications"
+build = ["sway-ports"]
+requires = ["wayland"]
+prefix = "target/desktop/sysroot/usr"
+programs = ["foot"]
+libraries = ["target/desktop/sysroot/usr/lib"]
+files = [
+ ["target/desktop/src/freetype/docs/FTL.TXT", "/usr/share/licenses/freetype/FTL.TXT"],
+ ["target/desktop/src/freetype/docs/GPLv2.TXT", "/usr/share/licenses/freetype/GPLv2.TXT"],
+ ["sources/ports/desktop/foot.ini", "/etc/xdg/foot/foot.ini"],
+ ["sources/ports/desktop/fonts.conf", "/etc/fonts/fonts.conf"],
+ ["target/desktop/src/dejavu-fonts-ttf/ttf/DejaVuSansMono*.ttf", "/usr/share/fonts/"],
+ ["target/desktop/sysroot/usr/share/terminfo/f/foot", "/usr/share/terminfo/f/foot"],
+]
+notices = "target/desktop/src"

@@ -1,0 +1,9 @@
+[bash]
+name = "GNU Bash"
+category = "Applications"
+build = ["bash-port"]
+requires = ["libc"]
+files = [
+ ["target/saeos-ports/bin/bash", "/bin/bash"],
+ ["target/saeos-ports/bash/COPYING", "/usr/share/licenses/bash/COPYING"],
+]

@@ -1,0 +1,27 @@
+[polaris]
+name = "Polaris Mesa and firmware"
+category = "Runtime"
+requires = ["wayland"]
+build = ["live-polaris"]
+features = ["amdgpu", "iommu"]
+libraries = ["target/gl-desktop/stripped"]
+manifests = ["target/polaris/overlay.toml", "target/gl-desktop/gl-sway.toml"]
+
+[vulkan]
+name = "Vulkan RADV and loader"
+category = "Runtime"
+requires = ["polaris"]
+build = ["live-vulkan"]
+manifests = ["target/vulkan/vk.toml"]
+
+[vulkaninfo]
+name = "Vulkan device information"
+category = "Utilities"
+requires = ["vulkan"]
+files = [["target/vulkan/vulkaninfo", "/bin/vulkaninfo", 0o755]]
+
+[vkcube]
+name = "Vulkan cube demo"
+category = "Applications"
+requires = ["vulkan"]
+files = [["target/vulkan/vkcube", "/bin/vkcube", 0o755]]

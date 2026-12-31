@@ -1,0 +1,21 @@
+[wayland]
+name = "Wayland runtime and keyboard layouts"
+category = "Runtime"
+build = ["wayland-ports"]
+requires = ["libc"]
+libraries = ["target/saeos-ports/wayland/sysroot/usr/lib"]
+files = [
+ ["target/saeos-ports/wayland/work/wlroots-*/LICENSE", "/usr/share/licenses/wlroots/LICENSE"],
+ ["target/saeos-ports/wayland/work/wayland-1.*/COPYING", "/usr/share/licenses/wayland/COPYING"],
+ ["target/saeos-ports/wayland/stage/xkb", "/usr/share/X11/xkb"],
+ ["target/saeos-ports/wayland/work/xkeyboard-config-*/COPYING", "/usr/share/licenses/xkeyboard-config/COPYING"],
+ ["target/saeos-ports/wayland/work/libxkbcommon-*/LICENSE", "/usr/share/licenses/libxkbcommon/LICENSE"],
+ ["target/saeos-ports/wayland/work/pixman-*/COPYING", "/usr/share/licenses/pixman/COPYING"],
+]
+
+[tinywl]
+name = "TinyWL compositor"
+category = "Desktop"
+requires = ["wayland"]
+prefix = "target/saeos-ports/wayland/sysroot/usr"
+programs = ["tinywl"]

@@ -1,0 +1,51 @@
+[llvm]
+name = "LLVM native development toolchain"
+category = "Development"
+build = ["native-toolchain", "dev-tools"]
+requires = ["libc"]
+files = [
+ ["target/native-toolchain/stage/bin", "/bin"],
+ ["target/native-toolchain/stage/bin/ar", "/bin/llvm-ar"],
+ ["target/native-toolchain/stage/bin/ranlib", "/bin/llvm-ranlib"],
+ ["target/native-toolchain/stage/lib/clang", "/usr/lib/clang"],
+ ["target/native-toolchain/stage/lib/saeos/libclang_rt.builtins.a", "/usr/lib/saeos/libclang_rt.builtins.a"],
+ ["target/native-toolchain/stage/share/licenses/llvm", "/usr/share/licenses/llvm"],
+ ["target/dev-tools/x86_64-saeos/release/cc", "/bin/cc"],
+ ["target/saeos-sdk/include", "/usr/include"],
+ ["target/saeos-sdk/lib/crt1.o", "/usr/lib/crt1.o"],
+ ["target/saeos-sdk/lib/Scrt1.o", "/usr/lib/Scrt1.o"],
+ ["target/saeos-sdk/lib/crt-dso.o", "/usr/lib/crt-dso.o"],
+ ["target/saeos-sdk/lib/user.ld", "/usr/lib/saeos/user.ld"],
+ ["target/saeos-sdk/lib/libc.a", "/usr/lib/libc.a"],
+ ["target/saeos-sdk/lib/guest-lib.so", "/usr/lib/libc.so"],
+ ["target/saeos-sdk/lib/guest-lib.so", "/usr/lib/libdl.so"],
+ ["target/saeos-sdk/lib/guest-lib.so", "/usr/lib/libm.so"],
+ ["target/saeos-sdk/lib/guest-lib.so", "/usr/lib/libpthread.so"],
+]
+
+[libc]
+name = "Dynamic loader and C library"
+category = "Runtime"
+build = ["dynamic-sdk"]
+files = [
+ ["target/saeos-sdk/lib/ld-saeos-x86_64.so.1", "/lib/ld-saeos-x86_64.so.1"],
+ ["target/saeos-sdk/lib/libc.so.1", "/lib/libc.so.1"],
+]
+
+[make]
+name = "GNU Make"
+category = "Development"
+build = ["make-port"]
+files = [
+ ["target/saeos-ports/bin/make", "/bin/make"],
+ ["target/saeos-ports/src/make-*/COPYING", "/usr/share/licenses/make/COPYING"],
+]
+
+[nasm]
+name = "NASM assembler"
+category = "Development"
+build = ["nasm-port"]
+files = [
+ ["target/saeos-ports/bin/nasm", "/bin/nasm"],
+ ["target/saeos-ports/src/nasm-*/LICENSE", "/usr/share/licenses/nasm/LICENSE"],
+]
