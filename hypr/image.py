@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write an image manifest for programs and the libraries they need.
 
-usage: image.py [--base image.cpio]... [--replace library]... [--file source=target]... <c++-stage> <sysroot> <out> <program>...
+usage: image.py [--base image.cpio]... [--replace library]... [--file source=target]... [--exec source=target]... <c++-stage> <sysroot> <out> <program>...
 
 Libraries that a base image already has are left out, unless --replace names them.
 """
@@ -15,6 +15,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--base", type=Path, action="append", default=[])
 parser.add_argument("--replace", action="append", default=[])
 parser.add_argument("--file", action="append", default=[])
+parser.add_argument("--exec", action="append", default=[])
 parser.add_argument("stage", type=Path)
 parser.add_argument("sysroot", type=Path)
 parser.add_argument("out", type=Path)
@@ -53,6 +54,9 @@ def library(name):
 
 
 pending = [(args.sysroot / "usr/bin" / name, "usr/bin/" + name) for name in args.programs]
+for item in args.exec:
+    source, target = item.split("=", 1)
+    pending.append((Path(source), target.strip("/")))
 seen = set()
 while pending:
     source, target = pending.pop()

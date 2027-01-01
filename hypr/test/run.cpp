@@ -1,7 +1,9 @@
 // Init of the Aquamarine test image. Each argument names a test.
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <functional>
 #include <map>
@@ -112,6 +114,137 @@ static bool revoked() {
     return finished(LEADER);
 }
 
+// Output of a program, which must succeed.
+static std::string read(const std::vector<std::string>& args) {
+    int out[2];
+    if (pipe(out) < 0)
+        return "";
+    fflush(stdout);
+    const pid_t CHILD = fork();
+    if (CHILD == 0) {
+        dup2(out[1], 1);
+        close(out[0]);
+        close(out[1]);
+        _exit(finished(start(args)) ? 0 : 1);
+    }
+    close(out[1]);
+    std::string text;
+    char        part[4096];
+    for (ssize_t length; (length = ::read(out[0], part, sizeof(part))) > 0;) {
+        text.append(part, length);
+    }
+    close(out[0]);
+    return finished(CHILD) ? text : "";
+}
+
+static bool eventually(const std::function<bool()>& condition) {
+    for (int i = 0; i < 300; ++i) {
+        if (condition())
+            return true;
+        usleep(100000);
+    }
+    return false;
+}
+
+static std::string hyprctl(const std::string& command, const std::string& arguments = "") {
+    std::vector<std::string> args{"/usr/bin/hyprctl", command};
+    if (!arguments.empty())
+        args.push_back(arguments);
+    return read(args);
+}
+
+// The share of a screenshot that has this color, in percent.
+static int covered(int red, int green, int blue) {
+    const auto IMAGE = read({"/usr/bin/grim", "-t", "ppm", "-"});
+    int        width = 0, height = 0, start = 0;
+    if (sscanf(IMAGE.c_str(), "P6 %d %d 255%n", &width, &height, &start) != 2 || IMAGE.size() < (size_t)start + 1 + (size_t)width * height * 3)
+        return -1;
+    const auto PIXELS = (const unsigned char*)IMAGE.data() + start + 1;
+    int        hits   = 0;
+    for (int i = 0; i < width * height; ++i) {
+        const auto P = PIXELS + (size_t)i * 3;
+        hits += abs(P[0] - red) + abs(P[1] - green) + abs(P[2] - blue) <= 6;
+    }
+    return hits * 100LL / (width * height);
+}
+
+static size_t count(const std::string& text, const std::string& part) {
+    size_t found = 0;
+    for (size_t at = 0; (at = text.find(part, at)) != std::string::npos; ++at) {
+        ++found;
+    }
+    return found;
+}
+
+// Drives Hyprland as its user would: windows, a screenshot, another VT, the end.
+static bool useHyprland(int tty) {
+    std::string instance;
+    const bool  STARTED = eventually([&instance] {
+        DIR* const LIST = opendir("/tmp/run/hypr");
+        if (!LIST)
+            return false;
+        while (const dirent* entry = readdir(LIST)) {
+            if (entry->d_name[0] != '.')
+                instance = entry->d_name;
+        }
+        closedir(LIST);
+        return !instance.empty() && access(("/tmp/run/hypr/" + instance + "/.socket.sock").c_str(), F_OK) == 0;
+    });
+    if (!STARTED)
+        return false;
+    setenv("HYPRLAND_INSTANCE_SIGNATURE", instance.c_str(), 1);
+    setenv("WAYLAND_DISPLAY", "wayland-1", 1);
+
+    if (!eventually([] { return hyprctl("monitors").find("SAEOS-1") != std::string::npos; }))
+        return false;
+    printf("%s", hyprctl("monitors").c_str());
+
+    // Two programs draw next to each other, on a dark blue background.
+    const pid_t GL[] = {start({"/bin/polaris-wl-gl"}), start({"/bin/polaris-wl-gl"})};
+    if (!eventually([] { return count(hyprctl("clients"), "class: polaris-wl-gl") == 2; }))
+        return false;
+    int share = 0;
+    if (!eventually([&share] { return (share = covered(13, 23, 41)) >= 40; }))
+        return printf("aq-test: the windows cover %d%% of the screen\n", share) < 0;
+    printf("aq-test: the windows cover %d%% of the screen\n", share);
+
+    switches(tty);
+    sleep(1);
+    if (covered(13, 23, 41) < 40)
+        return false;
+    for (const pid_t CLIENT : GL) {
+        kill(CLIENT, SIGTERM);
+        if (!finished(CLIENT))
+            return false;
+    }
+
+    const auto BEFORE = std::chrono::steady_clock::now();
+    if (!finished(start({"/bin/polaris-wl-gl", "--frames", "300"})))
+        return false;
+    const std::chrono::duration<double> TIME = std::chrono::steady_clock::now() - BEFORE;
+    printf("aq-test: a window drew %.0f frames per second\n", 300 / TIME.count());
+    printf("%s", hyprctl("dispatch", "hl.dsp.exit()").c_str());
+    return true;
+}
+
+static bool session() {
+    fflush(stdout);
+    const pid_t LEADER = fork();
+    if (LEADER == 0) {
+        if (chown("/dev/tty1", 1000, 1000))
+            _exit(126);
+        const int TTY = takeTerminal("/dev/tty1");
+        if (setgid(1000) || setuid(1000) || mkdir("/tmp/run", 0700) || setenv("XDG_RUNTIME_DIR", "/tmp/run", 1) || setenv("HOME", "/tmp", 1))
+            _exit(126);
+        const pid_t HYPRLAND = start({"/usr/bin/Hyprland", "--config", "/etc/xdg/hypr/hyprland.lua"});
+        const bool  WORKED   = useHyprland(TTY);
+        if (!WORKED)
+            kill(HYPRLAND, SIGKILL);
+        _exit(finished(HYPRLAND) && WORKED ? 0 : 1);
+    }
+    return finished(LEADER);
+}
+
 int main(int argc, char** argv) {
     const std::map<std::string, std::function<bool()>> TESTS = {
         {"library", [] { return finished(start({"/test/attachments"})) && finished(start({"/test/output"})); }},
@@ -135,6 +268,7 @@ int main(int argc, char** argv) {
              }
              return finished(USER);
          }},
+        {"session", session},
     };
 
     bool good = argc > 1;
