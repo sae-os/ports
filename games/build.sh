@@ -27,6 +27,10 @@ fetch libjpeg-turbo-3.1.2.tar.gz $github/libjpeg-turbo/libjpeg-turbo/releases/do
 fetch libsamplerate-0.2.2.tar.xz $github/libsndfile/libsamplerate/releases/download/0.2.2/libsamplerate-0.2.2.tar.xz
 fetch curl-8.16.0.tar.gz https://curl.se/download/curl-8.16.0.tar.gz
 fetch mbedtls-3.6.5.tar.bz2 $github/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.5/mbedtls-3.6.5.tar.bz2
+fetch_tag shaderc 2026.1 google/shaderc v2026.1
+fetch_tag glslang 16.2.0 KhronosGroup/glslang 16.2.0
+fetch_tag SPIRV-Tools 2026.1 KhronosGroup/SPIRV-Tools v2026.1
+fetch_tag SPIRV-Headers 1.4.341.0 KhronosGroup/SPIRV-Headers vulkan-sdk-1.4.341.0
 # The release has the tracks, karts and textures as well (726 MB).
 fetch SuperTuxKart-1.5-src.tar.gz $github/supertuxkart/stk-code/releases/download/1.5/SuperTuxKart-1.5-src.tar.gz
 (cd "$distfiles" && sha256sum --quiet -c "$games/games.sha256")
@@ -54,7 +58,7 @@ if ! fresh libraries "$libraries"; then
     # Name windows after the program, which SDL reads from /proc.
     sed -i 's/defined(__LINUX__)/(defined(__LINUX__) || defined(__saeos__))/' \
         "$work/src/SDL2/src/video/wayland/SDL_waylandvideo.c"
-    build SDL2 -DSDL_STATIC=OFF -DSDL_TEST=OFF -DSDL_X11=OFF -DSDL_KMSDRM=OFF -DSDL_VULKAN=OFF \
+    build SDL2 -DSDL_STATIC=OFF -DSDL_TEST=OFF -DSDL_X11=OFF -DSDL_KMSDRM=OFF -DSDL_VULKAN=ON \
         -DSDL_WAYLAND=ON -DSDL_WAYLAND_{SHARED,LIBDECOR}=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=ON \
         -DSDL_OSS=ON -DSDL_{ALSA,PULSEAUDIO,PIPEWIRE,JACK,SNDIO}=OFF \
         -DSDL_{DBUS,IBUS,LIBUDEV,HIDAPI,RPATH}=OFF -DSDL_PTHREADS_SEM=OFF
@@ -79,6 +83,19 @@ if ! fresh libraries "$libraries"; then
     build mbedtls -DUSE_SHARED_MBEDTLS_LIBRARY=ON -DUSE_STATIC_MBEDTLS_LIBRARY=OFF \
         -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DMBEDTLS_FATAL_WARNINGS=OFF \
         -DCMAKE_C_FLAGS="-D_POSIX_VERSION=199309L -DMBEDTLS_NO_UDBL_DIVISION"
+
+    # The Vulkan renderer of SuperTuxKart compiles its shaders when it starts.
+    # Newer versions than those of Hyprland go into the library.
+    unpack shaderc shaderc-2026.1.tar.gz
+    unpack shaderc/third_party/glslang glslang-16.2.0.tar.gz
+    unpack shaderc/third_party/spirv-tools SPIRV-Tools-2026.1.tar.gz
+    unpack shaderc/third_party/spirv-headers SPIRV-Headers-1.4.341.0.tar.gz
+    build shaderc -DSHADERC_SKIP_{TESTS,EXAMPLES,COPYRIGHT_CHECK}=ON \
+        -DENABLE_GLSLANG_BINARIES=OFF -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF
+    for part in glslang spirv-tools spirv-headers; do
+        install -Dm644 "$(find "$work/src/shaderc/third_party/$part" -maxdepth 1 -type f -name 'LICENSE*')" \
+            "$SAEOS_SYSROOT/usr/share/licenses/shaderc/$part.txt"
+    done
     printf '%s\n' "$libraries" > "$work/libraries.ready"
 fi
 
@@ -89,7 +106,12 @@ if ! fresh supertuxkart "$game"; then
     patch -d "$work/src/supertuxkart" -p1 < "$games/supertuxkart.patch"
     build supertuxkart -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DPTHREAD_LIBRARY=c \
         -DCMAKE_{C,CXX}_STANDARD_INCLUDE_DIRECTORIES="$games/include" \
-        -DUSE_GLES2=ON -DNO_SHADERC=ON -DUSE_MOJOAL=ON -DUSE_DNS_C=ON -DBUILD_RECORDER=OFF \
+        -DUSE_GLES2=ON -DUSE_MOJOAL=ON -DUSE_DNS_C=ON -DBUILD_RECORDER=OFF \
         -DUSE_{WIIUSE,SQLITE3,CRYPTO_OPENSSL}=OFF -DUSE_SYSTEM_{ANGELSCRIPT,ENET,MCPP,SQUISH}=OFF
+    # The game remembers the last renderer, so each menu entry names its own.
+    menu=$SAEOS_SYSROOT/usr/share/applications
+    sed -i 's/^Exec=supertuxkart$/& --render-driver=opengl/' "$menu/supertuxkart.desktop"
+    sed 's/^Name=.*/Name=SuperTuxKart (Vulkan)/; s/driver=opengl$/driver=vulkan/' \
+        "$menu/supertuxkart.desktop" > "$menu/supertuxkart-vulkan.desktop"
     printf '%s\n' "$game" > "$work/supertuxkart.ready"
 fi

@@ -9,5 +9,6 @@ libraries = ["target/games/sysroot/usr/lib", "target/cxx/stage/lib"]
 files = [
  ["target/cxx/stage/share/licenses", "/usr/share/licenses/cxx"],
  ["target/games/sysroot/usr/share/licenses", "/usr/share/licenses"],
+ ["target/games/sysroot/usr/share/applications", "/usr/share/applications"],
  ["target/games/sysroot/usr/share/supertuxkart", "/usr/share/supertuxkart"],
 ]

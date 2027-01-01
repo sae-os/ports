@@ -18,6 +18,24 @@ index 39f0c6e..aca7b5b 100644
  		CALLING1("getprotobynumber(%d) returned \"%s\"\n", hints->ai_protocol, proto_name);
  	}
  	struct servent* serv_ent = getservbyname(serv, proto_name);
+diff --git a/lib/graphics_engine/src/ge_vulkan_driver.cpp b/lib/graphics_engine/src/ge_vulkan_driver.cpp
+--- a/lib/graphics_engine/src/ge_vulkan_driver.cpp
++++ b/lib/graphics_engine/src/ge_vulkan_driver.cpp
+@@ -1747,6 +1747,14 @@
+         g_schedule_pausing_rendering.store(false);
+     }
+ 
++    // A window that becomes fullscreen when it opens has its size before its
++    // drawable, so there may be no resize event with a new size afterwards
++    int w = 0, h = 0;
++    SDL_Vulkan_GetDrawableSize(m_params.m_sdl_window, &w, &h);
++    const core::dimension2d<u32> drawable(w, h);
++    if (drawable.getArea() != 0 && drawable != ScreenSize)
++        OnResize(drawable);
++
+     if (g_paused_rendering.load() ||
+         !video::CNullDriver::beginScene(backBuffer, zBuffer, color, videoData,
+         sourceRect))
 diff --git a/src/config/user_config.hpp b/src/config/user_config.hpp
 --- a/src/config/user_config.hpp
 +++ b/src/config/user_config.hpp
