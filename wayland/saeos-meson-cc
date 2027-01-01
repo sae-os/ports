@@ -21,6 +21,9 @@ for arg in "$@"; do
             mode=static
             args+=("$arg")
             ;;
+        -Wl,-rpath,)
+            # Meson 1.13 passes an empty rpath, which takes the next flag as its value.
+            ;;
         -pthread)
             # pthreads are built into libc.so.1; drop -pthread so lld doesn't look for libpthread_nonshared
             ;;
