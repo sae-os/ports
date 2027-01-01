@@ -74,7 +74,7 @@ build libdrm -Dauto_features=disabled -Damdgpu=enabled -Dtests=false -Dudev=true
 )
 h="-I$p/include/elfutils -include $port/include/mesa-compat.h"
 build mesa -Dc_args="-O2 -D_GNU_SOURCE -D_DEFAULT_SOURCE $h" -Dcpp_args="$h" \
-    -Dcpp_rtti=false -Dgallium-drivers=radeonsi -Dvulkan-drivers= -Dllvm=disabled \
+    -Dcpp_rtti=false -Dgallium-drivers=radeonsi,virgl -Dvulkan-drivers= -Dllvm=disabled \
     -Dplatforms=wayland -Degl=enabled -Dgles2=enabled -Dgles1=disabled -Dgbm=enabled \
     -Dglx=disabled -Dshader-cache=disabled -Dglvnd=disabled -Dopengl=false \
     -Dlibunwind=disabled -Dvalgrind=disabled -Dzstd=disabled -Dxmlconfig=disabled \
