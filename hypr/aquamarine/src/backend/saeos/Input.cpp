@@ -85,6 +85,17 @@ void Aquamarine::CSaeosBackend::handlePointer(uint64_t when, int32_t dx, int32_t
         pointer->events.frame.emit();
 }
 
+void Aquamarine::CSaeosBackend::handlePosition(uint64_t when, uint32_t x, uint32_t y, uint32_t buttons) {
+    if (!pointer)
+        return;
+
+    pointer->events.warp.emit(IPointer::SWarpEvent{.timeMs = (uint32_t)(when / 1000000), .absolute = {x / 65535.0, y / 65535.0}});
+    if (pointer->buttons == buttons)
+        pointer->events.frame.emit();
+    else
+        handlePointer(when, 0, 0, buttons);
+}
+
 // Releases went missing, so make them up.
 void Aquamarine::CSaeosBackend::resetInput(uint64_t when) {
     if (keyboard) {

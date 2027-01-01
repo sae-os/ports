@@ -96,6 +96,10 @@ void saeos_input_handle_key(struct wlr_saeos_backend *backend, uint64_t ts_ns,
                             uint32_t scancode, uint32_t pressed);
 void saeos_input_handle_pointer(struct wlr_saeos_backend *backend, uint64_t ts_ns,
                                 int32_t dx, int32_t dy, uint32_t buttons);
+/* A tablet: x and y from 0 to 65535, and the buttons. */
+#define SEAT_EVENT_POSITION 6U
+void saeos_input_handle_position(struct wlr_saeos_backend *backend, uint64_t ts_ns,
+                                 uint32_t x, uint32_t y, uint32_t buttons);
 void saeos_input_reset(struct wlr_saeos_backend *backend, uint64_t ts_ns);
 
 #endif

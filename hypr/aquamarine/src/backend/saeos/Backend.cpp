@@ -20,6 +20,9 @@ using namespace Hyprutils::Math;
 using namespace Hyprutils::OS;
 #define SP CSharedPointer
 
+// A tablet: x and y from 0 to 65535, and the buttons.
+static constexpr uint32_t SEAT_EVENT_POSITION = 6;
+
 enum eSource : uint32_t {
     SOURCE_SEAT = 0,
     SOURCE_GPU,
@@ -324,6 +327,7 @@ void Aquamarine::CSaeosBackend::dispatchSeat(uint32_t events) {
                 break;
             case SAEOS_SEAT_EVENT_KEY: handleKey(event.timestamp_ns, event.a, event.b); break;
             case SAEOS_SEAT_EVENT_POINTER: handlePointer(event.timestamp_ns, (int32_t)event.a, (int32_t)event.b, event.c); break;
+            case SEAT_EVENT_POSITION: handlePosition(event.timestamp_ns, event.a, event.b, event.c); break;
             case SAEOS_SEAT_EVENT_RESET: resetInput(event.timestamp_ns); break;
             default: break;
         }

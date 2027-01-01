@@ -127,6 +127,22 @@ void saeos_input_handle_pointer(struct wlr_saeos_backend *backend, uint64_t ts_n
     }
 }
 
+void saeos_input_handle_position(struct wlr_saeos_backend *backend, uint64_t ts_ns,
+                                 uint32_t x, uint32_t y, uint32_t buttons) {
+    struct wlr_pointer_motion_absolute_event ev = {
+        .pointer = &backend->pointer,
+        .time_msec = (uint32_t)(ts_ns / 1000000ULL),
+        .x = x / 65535.0,
+        .y = y / 65535.0,
+    };
+    wl_signal_emit_mutable(&backend->pointer.events.motion_absolute, &ev);
+    if (buttons == backend->prev_buttons) {
+        wl_signal_emit_mutable(&backend->pointer.events.frame, &backend->pointer);
+    } else {
+        saeos_input_handle_pointer(backend, ts_ns, 0, 0, buttons);
+    }
+}
+
 void saeos_input_reset(struct wlr_saeos_backend *backend, uint64_t ts_ns) {
     struct wlr_keyboard *kb = &backend->keyboard;
     while (kb->num_keycodes > 0) {

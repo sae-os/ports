@@ -85,6 +85,9 @@ static int handle_seat_event(int fd, uint32_t mask, void *data) {
             saeos_input_handle_pointer(backend, ev.timestamp_ns,
                                        (int32_t)ev.a, (int32_t)ev.b, ev.c);
             break;
+        case SEAT_EVENT_POSITION:
+            saeos_input_handle_position(backend, ev.timestamp_ns, ev.a, ev.b, ev.c);
+            break;
         case SAEOS_SEAT_EVENT_RESET:
             saeos_input_reset(backend, ev.timestamp_ns);
             break;

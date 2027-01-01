@@ -218,6 +218,7 @@ namespace Aquamarine {
         void                                                         deactivate();
         void                                                         handleKey(uint64_t when, uint32_t scancode, bool pressed);
         void                                                         handlePointer(uint64_t when, int32_t dx, int32_t dy, uint32_t buttons);
+        void                                                         handlePosition(uint64_t when, uint32_t x, uint32_t y, uint32_t buttons);
         void                                                         resetInput(uint64_t when);
 
         bool                                                         readTopology();
