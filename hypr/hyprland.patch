@@ -330,6 +330,22 @@ index 5030c95..50ff407 100644
      }
  }
 +#endif
+diff --git a/src/debug/crash/CrashReporter.cpp b/src/debug/crash/CrashReporter.cpp
+index c041ec0..93fda3f 100644
+--- a/src/debug/crash/CrashReporter.cpp
++++ b/src/debug/crash/CrashReporter.cpp
+@@ -67,7 +67,10 @@ void CrashReporter::createAndSaveCrash(int sig) {
+             reportPath += "/hyprland";
+         } else if (HOME && HOME[0] != '\0') {
+             reportPath += HOME;
+-            reportPath += "/.cache/hyprland";
++            reportPath += "/.cache";
++            // No other program of SaeOS creates it.
++            mkdir(reportPath.getStr(), S_IRWXU);
++            reportPath += "/hyprland";
+         } else {
+             exitWithError("$CACHE_HOME and $HOME not set, nowhere to report crash\n");
+             return;
 diff --git a/src/desktop/view/window/Window.cpp b/src/desktop/view/window/Window.cpp
 index 0c96988..10be263 100644
 --- a/src/desktop/view/window/Window.cpp

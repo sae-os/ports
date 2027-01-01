@@ -21,6 +21,8 @@ cxx() {
 }
 cxx "$port/demo/aq-demo.cpp" -laquamarine -lhyprutils -lEGL -lGLESv2 -lgbm -o "$out/aq-demo"
 cxx "$port/test/run.cpp" -o "$out/run"
+"$SAEOS_SDK/saeos-cc" -shared -fPIC -O2 -Wall -Wextra -Werror -fno-delete-null-pointer-checks \
+    "$port/test/crash.c" -o "$out/crash.so"
 {
     entry "$SAEOS_SDK/lib/ld-saeos-x86_64.so.1" /lib/ld-saeos-x86_64.so.1
     entry "$SAEOS_SDK/lib/libc.so.1" /lib/libc.so.1
@@ -35,6 +37,7 @@ cxx "$port/test/run.cpp" -o "$out/run"
     done
     entry "$out/aq-demo" /bin/aq-demo
     entry "$out/run" /test/run
+    entry "$out/crash.so" /test/crash.so
     for test in attachments output; do
         entry "$work/build/aquamarine/$test" "/test/$test"
     done

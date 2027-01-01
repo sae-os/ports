@@ -176,8 +176,8 @@ static size_t count(const std::string& text, const std::string& part) {
     return found;
 }
 
-// Drives Hyprland as its user would: windows, a screenshot, another VT, the end.
-static bool useHyprland(int tty) {
+// Waits until Hyprland has a monitor and answers hyprctl.
+static bool hyprlandReady() {
     std::string instance;
     const bool  STARTED = eventually([&instance] {
         DIR* const LIST = opendir("/tmp/run/hypr");
@@ -198,6 +198,13 @@ static bool useHyprland(int tty) {
     if (!eventually([] { return hyprctl("monitors").find("SAEOS-1") != std::string::npos; }))
         return false;
     printf("%s", hyprctl("monitors").c_str());
+    return true;
+}
+
+// Drives Hyprland as its user would: windows, a screenshot, another VT, the end.
+static bool useHyprland(int tty) {
+    if (!hyprlandReady())
+        return false;
 
     // Two programs draw next to each other, on a dark blue background.
     const pid_t GL[] = {start({"/bin/polaris-wl-gl"}), start({"/bin/polaris-wl-gl"})};
@@ -227,7 +234,8 @@ static bool useHyprland(int tty) {
     return true;
 }
 
-static bool session() {
+// Runs Hyprland on tty1 for a normal user. `use` gets the terminal and Hyprland.
+static bool session(const std::function<bool(int, pid_t)>& use) {
     fflush(stdout);
     const pid_t LEADER = fork();
     if (LEADER == 0) {
@@ -237,12 +245,27 @@ static bool session() {
         if (setgid(1000) || setuid(1000) || mkdir("/tmp/run", 0700) || setenv("XDG_RUNTIME_DIR", "/tmp/run", 1) || setenv("HOME", "/tmp", 1))
             _exit(126);
         const pid_t HYPRLAND = start({"/usr/bin/Hyprland", "--config", "/etc/xdg/hypr/hyprland.lua"});
-        const bool  WORKED   = useHyprland(TTY);
+        unsetenv("LD_PRELOAD");
+        const bool WORKED = use(TTY, HYPRLAND);
+        fflush(stdout);
         if (!WORKED)
             kill(HYPRLAND, SIGKILL);
-        _exit(finished(HYPRLAND) && WORKED ? 0 : 1);
+        _exit(WORKED ? 0 : 1);
     }
     return finished(LEADER);
+}
+
+// After a memory error, Hyprland must still write its report and abort.
+static bool crash(int, pid_t hyprland) {
+    if (!hyprlandReady())
+        return false;
+    close(open("/tmp/crash", O_WRONLY | O_CREAT | O_CLOEXEC, 0600));
+    int status = 0;
+    if (waitpid(hyprland, &status, 0) != hyprland || !WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT)
+        return printf("aq-test: Hyprland ended with status %#x\n", status) < 0;
+    const auto REPORT = read({"/bin/cat", "/tmp/.cache/hyprland/hyprlandCrashReport" + std::to_string(hyprland) + ".txt"});
+    printf("%s\n", REPORT.c_str());
+    return REPORT.find("Hyprland received signal 11") != std::string::npos && REPORT.find("Log tail:") != std::string::npos;
 }
 
 int main(int argc, char** argv) {
@@ -268,7 +291,8 @@ int main(int argc, char** argv) {
              }
              return finished(USER);
          }},
-        {"session", session},
+        {"session", [] { return session([](int tty, pid_t hyprland) { return useHyprland(tty) && finished(hyprland); }); }},
+        {"crash", [] { return setenv("LD_PRELOAD", "/test/crash.so", 1) == 0 && session(crash) && unsetenv("LD_PRELOAD") == 0; }},
     };
 
     bool good = argc > 1;
