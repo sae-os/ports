@@ -183,6 +183,39 @@ struct wlr_saeos_backend *saeos_backend_from_backend(struct wlr_backend *wlr_bac
     return (struct wlr_saeos_backend *)wlr_backend;
 }
 
+static bool wants_dmabuf(void) {
+#if WLR_HAS_GBM_ALLOCATOR
+    const char *forced_renderer = getenv("WLR_RENDERER");
+    return !forced_renderer || strcmp(forced_renderer, "pixman") != 0;
+#else
+    return false;
+#endif
+}
+
+/* The first GPU, or one that can render what it shows. */
+static int open_seat_gpu(int seat_fd) {
+    int first = ioctl(seat_fd, SAEOS_VT_OPEN_GPU, 0);
+    if (first < 0 || !wants_dmabuf()) {
+        return first;
+    }
+    int fd = first;
+    for (int i = 1; fd >= 0; ++i) {
+        struct saeos_gpu_info info = {0};
+        if (ioctl(fd, SAEOS_GPU_INFO, &info) == 0 &&
+                (info.capabilities & SAEOS_CAP_DMABUF) != 0) {
+            if (fd != first) {
+                close(first);
+            }
+            return fd;
+        }
+        if (fd != first) {
+            close(fd);
+        }
+        fd = ioctl(seat_fd, SAEOS_VT_OPEN_GPU, (void *)(uintptr_t)i);
+    }
+    return first;
+}
+
 struct wlr_backend *wlr_saeos_backend_create(struct wl_event_loop *loop) {
     struct wlr_saeos_backend *backend = calloc(1, sizeof(*backend));
     if (!backend) {
@@ -217,7 +250,7 @@ struct wlr_backend *wlr_saeos_backend_create(struct wl_event_loop *loop) {
                 if (flags >= 0) {
                     fcntl(backend->seat_fd, F_SETFL, flags | O_NONBLOCK);
                 }
-                backend->gpu_fd = ioctl(backend->seat_fd, SAEOS_VT_OPEN_GPU, 0);
+                backend->gpu_fd = open_seat_gpu(backend->seat_fd);
             }
         }
         if (backend->gpu_fd < 0) {
@@ -234,9 +267,7 @@ struct wlr_backend *wlr_saeos_backend_create(struct wl_event_loop *loop) {
     }
     backend->async_gpu = (info.capabilities & SAEOS_CAP_ASYNC) != 0;
 #if WLR_HAS_GBM_ALLOCATOR
-    const char *forced_renderer = getenv("WLR_RENDERER");
-    bool want_pixman = forced_renderer && strcmp(forced_renderer, "pixman") == 0;
-    if (!want_pixman && (info.capabilities & SAEOS_CAP_DMABUF) != 0) {
+    if (wants_dmabuf() && (info.capabilities & SAEOS_CAP_DMABUF) != 0) {
         backend->drm_fd = open_matching_render_node(info.pci);
         if (backend->drm_fd >= 0) {
             backend->dmabuf_gpu = true;

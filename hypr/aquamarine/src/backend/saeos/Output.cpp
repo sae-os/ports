@@ -350,7 +350,7 @@ void Aquamarine::CSaeosOutput::completed(uint64_t cookie, const SScanout& frame,
     {
         CFrameRunningGuard running(sched);
         uint32_t           flags = AQ_OUTPUT_PRESENT_HW_COMPLETION;
-        if (backend->renderNode.isValid()) // a real display, which flips at vblank
+        if (backend->gpuDriver() == AQ_BACKEND_GPU_DRIVER_AMD) // a real display, which flips at vblank
             flags |= AQ_OUTPUT_PRESENT_VSYNC;
         if (!dynamic_cast<CSaeosBuffer*>(frame.buffer.get()))
             flags |= AQ_OUTPUT_PRESENT_ZEROCOPY;

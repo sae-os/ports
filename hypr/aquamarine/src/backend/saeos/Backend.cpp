@@ -75,34 +75,57 @@ bool Aquamarine::CSaeosBackend::openSeat() {
         return false;
     }
 
-    gpu     = makeShared<CSaeosGPU>();
-    gpu->fd = CFileDescriptor{ioctl(seat.get(), SAEOS_VT_OPEN_GPU, 0)};
     return true;
 }
 
-bool Aquamarine::CSaeosBackend::openGPU() {
-    const char* const DEVICE = getenv("SAEOS_GPU_DEV");
-    if (DEVICE && *DEVICE) {
-        gpu     = makeShared<CSaeosGPU>();
-        gpu->fd = CFileDescriptor{open(DEVICE, O_RDWR | O_CLOEXEC | O_NONBLOCK)};
-    } else if (!openSeat())
-        return false;
-
-    if (!gpu->fd.isValid()) {
+// Opens a GPU if it can present frames.
+SP<CSaeosGPU> Aquamarine::CSaeosBackend::probeGPU(CFileDescriptor fd, saeos_gpu_info& info) {
+    if (!fd.isValid()) {
         backend->log(AQ_LOG_ERROR, std::format("saeos: could not open the GPU: {}", strerror(errno)));
-        return false;
+        return nullptr;
     }
 
-    saeos_gpu_info info = {};
-    if (ioctl(gpu->fd.get(), SAEOS_GPU_INFO, &info) < 0) {
+    info = {};
+    if (ioctl(fd.get(), SAEOS_GPU_INFO, &info) < 0) {
         backend->log(AQ_LOG_ERROR, std::format("saeos: could not query the GPU: {}", strerror(errno)));
-        return false;
+        return nullptr;
     }
 
     if (!(info.capabilities & SAEOS_CAP_MODESET) || !(info.capabilities & SAEOS_CAP_ASYNC) || (info.capabilities & SAEOS_CAP_FAILED)) {
         backend->log(AQ_LOG_ERROR, std::format("saeos: the GPU cannot present frames, capabilities 0x{:x}", info.capabilities));
-        return false;
+        return nullptr;
     }
+
+    auto result = makeShared<CSaeosGPU>();
+    result->fd  = std::move(fd);
+    return result;
+}
+
+bool Aquamarine::CSaeosBackend::openGPU() {
+    saeos_gpu_info    info   = {};
+    const char* const DEVICE = getenv("SAEOS_GPU_DEV");
+    if (DEVICE && *DEVICE)
+        gpu = probeGPU(CFileDescriptor{open(DEVICE, O_RDWR | O_CLOEXEC | O_NONBLOCK)}, info);
+    else {
+        if (!openSeat())
+            return false;
+
+        // Prefer a GPU that can render what it shows.
+        for (uint32_t i = 0; i == 0 || !(info.capabilities & SAEOS_CAP_DMABUF); ++i) {
+            CFileDescriptor fd{ioctl(seat.get(), SAEOS_VT_OPEN_GPU, (void*)(uintptr_t)i)};
+            if (i > 0 && !fd.isValid())
+                break; // there are no more
+
+            saeos_gpu_info found = {};
+            const auto     GPU   = probeGPU(std::move(fd), found);
+            if (GPU && (!gpu || (found.capabilities & SAEOS_CAP_DMABUF))) {
+                gpu  = GPU;
+                info = found;
+            }
+        }
+    }
+    if (!gpu)
+        return false;
 
     headCount = std::min<uint32_t>(info.output_count, SAEOS_GPU_MAX_OUTPUTS);
     if (info.capabilities & SAEOS_CAP_DMABUF)
@@ -129,6 +152,10 @@ void Aquamarine::CSaeosBackend::openRenderNode(uint32_t pci) {
         if (MATCH) {
             renderNode = std::move(node);
             renderPath = PATH;
+            if (const auto VERSION = drmGetVersion(renderNode.get()); VERSION) {
+                renderDriver = std::string{VERSION->name, (size_t)VERSION->name_len};
+                drmFreeVersion(VERSION);
+            }
             return;
         }
     }
@@ -255,8 +282,7 @@ CWeakPointer<IBackendImplementation> Aquamarine::CSaeosBackend::getPrimary() {
 }
 
 eBackendGPUDriver Aquamarine::CSaeosBackend::gpuDriver() {
-    // amdgpu is the only driver with a render node.
-    return renderNode.isValid() ? AQ_BACKEND_GPU_DRIVER_AMD : AQ_BACKEND_GPU_DRIVER_UNKNOWN;
+    return renderDriver == "amdgpu" ? AQ_BACKEND_GPU_DRIVER_AMD : AQ_BACKEND_GPU_DRIVER_UNKNOWN;
 }
 
 bool Aquamarine::CSaeosBackend::switchVT(uint32_t vt) {

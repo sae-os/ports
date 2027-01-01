@@ -14,6 +14,7 @@
 #include <hyprutils/memory/WeakPtr.hpp>
 #include <hyprutils/os/FileDescriptor.hpp>
 
+struct saeos_gpu_info;
 struct saeos_gpu_submit_entry;
 
 namespace Aquamarine {
@@ -202,6 +203,7 @@ namespace Aquamarine {
         };
 
         bool                                                         openSeat();
+        Hyprutils::Memory::CSharedPointer<CSaeosGPU> probeGPU(Hyprutils::OS::CFileDescriptor fd, saeos_gpu_info& info);
         bool                                                         openGPU();
         void                                                         openRenderNode(uint32_t pci);
         bool                                                         watch(int fd, uint32_t events, uint32_t source);
@@ -226,7 +228,7 @@ namespace Aquamarine {
         Hyprutils::Memory::CWeakPointer<CBackend>                    backend;
         Hyprutils::Memory::CSharedPointer<CSaeosGPU>                 gpu;
         Hyprutils::OS::CFileDescriptor                               tty, seat, renderNode, epoll, timer;
-        std::string                                                  renderPath;
+        std::string                                                  renderPath, renderDriver;
         Hyprutils::Memory::CSharedPointer<IAllocator>                allocator;
 
         bool                                                         active = false, ready = false, failed = false;
