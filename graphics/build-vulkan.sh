@@ -32,8 +32,14 @@ fetch Vulkan-Headers KhronosGroup/Vulkan-Headers v1.4.304 5e1a06b3f27e7581b55d1d
 fetch Vulkan-Loader KhronosGroup/Vulkan-Loader v1.4.304 368d8281604a3f4dee038bfcc55c44e305031ec67f6e3fdd50cdeb83586c99f9
 fetch Vulkan-Tools KhronosGroup/Vulkan-Tools v1.4.304 fa17870f531affec06dfd5cab8121cb6e54777f779dab59fccafeb136fe43e19
 fetch volk zeux/volk vulkan-sdk-1.4.304.0 2a563c9dd926c804d91d7b84c59516678ccb32d039038049fc20eb22547c88fb
-cp -a "$gfx/src/mesa" "$R/src/"
-patch -d "$R/src/mesa" -p1 <"$port/radv.patch"
+stamp=$(cat "$gfx/src/mesa/.stamp" "$port"/{radv,venus}.patch | sha256sum)
+if [[ $(cat "$R/src/mesa/.vulkan-stamp" 2>/dev/null || :) != "$stamp" ]]; then
+    rm -rf "$R/src/mesa"
+    cp -a "$gfx/src/mesa" "$R/src/"
+    patch -d "$R/src/mesa" -p1 <"$port/radv.patch"
+    patch -d "$R/src/mesa" -p1 <"$port/venus.patch"
+    echo "$stamp" >"$R/src/mesa/.vulkan-stamp"
+fi
 build() {
     local name=$1
     shift
@@ -48,7 +54,7 @@ build() {
 }
 h="-I$p/include/elfutils -include $port/include/mesa-compat.h"
 build mesa -Dc_args="-O2 -D_GNU_SOURCE -D_DEFAULT_SOURCE $h" -Dcpp_args="$h" \
-    -Dcpp_rtti=false -Dgallium-drivers=radeonsi -Dvulkan-drivers=amd -Dllvm=disabled \
+    -Dcpp_rtti=false -Dgallium-drivers=radeonsi -Dvulkan-drivers=amd,virtio -Dllvm=disabled \
     -Dplatforms=wayland -Degl=enabled -Dgles2=enabled -Dgles1=disabled -Dgbm=enabled \
     -Dglx=disabled -Dshader-cache=disabled -Dglvnd=disabled -Dopengl=false \
     -Dlibunwind=disabled -Dvalgrind=disabled -Dzstd=disabled -Dxmlconfig=disabled \

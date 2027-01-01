@@ -25,3 +25,9 @@ path = "games/supertuxkart.patch"
 precedence = "override"
 SPDX-FileCopyrightText = ["2008-2016 William Ahern", "2006-2025 SuperTuxKart-Team", "2026 Sreehari Anil"]
 SPDX-License-Identifier = "MIT AND GPL-3.0-or-later"
+
+[[annotations]]
+path = "graphics/venus.patch"
+precedence = "override"
+SPDX-FileCopyrightText = ["2015 Intel Corporation", "2016 Red Hat", "2016 Bas Nieuwenhuizen", "2019-2021 Google LLC", "2026 Sreehari Anil"]
+SPDX-License-Identifier = "MIT"
