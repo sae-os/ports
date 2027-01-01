@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write an image manifest for programs and the libraries they need.
 
-usage: image.py [--base image.cpio]... [--replace library]... [--file source=target]... [--exec source=target]... <c++-stage> <sysroot> <out> <program>...
+usage: image.py [--base image.cpio]... [--replace library]... [--file source=target]... [--exec source=target]... <c++-stage> <sysroot> <out> [program]...
 
 Libraries that a base image already has are left out, unless --replace names them.
 """
@@ -19,7 +19,7 @@ parser.add_argument("--exec", action="append", default=[])
 parser.add_argument("stage", type=Path)
 parser.add_argument("sysroot", type=Path)
 parser.add_argument("out", type=Path)
-parser.add_argument("programs", nargs="+")
+parser.add_argument("programs", nargs="*")
 args = parser.parse_args()
 
 

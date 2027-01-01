@@ -19,12 +19,14 @@
 
 static constexpr unsigned long VT_ACTIVATE_REQUEST = 0x5606;
 
-static pid_t                   start(const std::vector<std::string>& args) {
+static pid_t                   start(const std::vector<std::string>& args, const char* errors = nullptr) {
     fflush(stdout);
     const pid_t CHILD = fork();
     if (CHILD != 0)
         return CHILD;
 
+    if (errors)
+        dup2(open(errors, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600), 2);
     std::vector<char*> argv;
     for (auto const& a : args) {
         argv.push_back(const_cast<char*>(a.c_str()));
@@ -153,6 +155,23 @@ static std::string hyprctl(const std::string& command, const std::string& argume
     return read(args);
 }
 
+// Leaves a picture of the screen on a disk for the host, if there is one.
+static void keepPicture() {
+    if (access("/dev/vda", F_OK) != 0)
+        return;
+    const auto IMAGE = read({"/usr/bin/grim", "-"});
+    const int  DISK  = open("/dev/vda", O_WRONLY | O_CLOEXEC);
+    for (size_t at = 0; at < IMAGE.size();) {
+        const ssize_t LENGTH = write(DISK, IMAGE.data() + at, IMAGE.size() - at);
+        if (LENGTH <= 0) {
+            perror("/dev/vda");
+            break;
+        }
+        at += LENGTH;
+    }
+    close(DISK);
+}
+
 // The share of a screenshot that has this color, in percent.
 static int covered(int red, int green, int blue) {
     const auto IMAGE = read({"/usr/bin/grim", "-t", "ppm", "-"});
@@ -234,6 +253,82 @@ static bool useHyprland(int tty) {
     return true;
 }
 
+// Starts the cube, with its messages in a file.
+static pid_t startCube(std::vector<std::string> args = {}) {
+    args.insert(args.begin(), "/bin/vkcube");
+    return start(args, "/tmp/vkcube");
+}
+
+static bool cubeVisible(int share) {
+    int gray = 0;
+    if (eventually([&] { return (gray = covered(51, 51, 51)) >= share; }))
+        return true;
+    return printf("aq-test: %d%% of the screen belong to the cube\n", gray) < 0;
+}
+
+// A Vulkan program next to one with OpenGL. It gets killed, and another one ends.
+static bool useVulkan(int tty) {
+    if (!hyprlandReady())
+        return false;
+    const pid_t GL = start({"/bin/polaris-wl-gl"});
+    if (!eventually([] { return count(hyprctl("clients"), "class: polaris-wl-gl") == 1; }))
+        return false;
+    const pid_t CUBE = startCube();
+    if (!eventually([] { return count(hyprctl("clients"), "title: vkcube") == 1; }) || !cubeVisible(25))
+        return false;
+    const auto GPU = read({"/bin/cat", "/tmp/vkcube"});
+    printf("%s", GPU.c_str());
+    if (GPU.find("Virtio-GPU Venus") == std::string::npos || GPU.find("llvmpipe") != std::string::npos)
+        return false;
+    keepPicture();
+
+    switches(tty);
+    sleep(1);
+    if (!cubeVisible(25) || covered(13, 23, 41) < 15)
+        return false;
+    kill(CUBE, SIGKILL);
+    waitpid(CUBE, nullptr, 0);
+    if (!eventually([] { return covered(51, 51, 51) == 0 && covered(13, 23, 41) >= 40; }))
+        return false;
+
+    for (int i = 0; i < 10; ++i) {
+        const pid_t SHORT = startCube();
+        usleep(i * 50000);
+        kill(SHORT, SIGKILL);
+        waitpid(SHORT, nullptr, 0);
+    }
+    for (const char* mode : {"2", "0"}) {
+        const auto BEFORE = std::chrono::steady_clock::now();
+        if (!finished(startCube({"--c", "600", "--present_mode", mode})))
+            return false;
+        const std::chrono::duration<double> TIME = std::chrono::steady_clock::now() - BEFORE;
+        printf("aq-test: the cube drew %.0f frames per second in mode %s\n", 600 / TIME.count(), mode);
+    }
+    kill(GL, SIGTERM);
+    if (!finished(GL))
+        return false;
+    printf("%s", hyprctl("dispatch", "hl.dsp.exit()").c_str());
+    return true;
+}
+
+// SuperTuxKart drives a race by itself.
+static bool race(const std::string& driver, const std::string& renderer) {
+    if (!hyprlandReady())
+        return false;
+    const auto readLog = [] { return read({"/bin/cat", "/tmp/.config/supertuxkart/config-0.10/stdout.log"}); };
+    const auto loaded  = [&readLog] { return readLog().find("Overall scene complexity") != std::string::npos; };
+    const pid_t GAME = start({"/usr/bin/supertuxkart", "--render-driver=" + driver, "--track=olivermath", "--numkarts=5", "--no-sound", "--profile-time=40"});
+    if (!eventually([] { return count(hyprctl("clients"), "class: supertuxkart") == 1; }) || !(eventually(loaded) || eventually(loaded)))
+        return false;
+    sleep(15);
+    keepPicture();
+    if (!finished(GAME))
+        return false;
+    const auto LOG = readLog();
+    printf("%s", hyprctl("dispatch", "hl.dsp.exit()").c_str());
+    return LOG.find(renderer) != std::string::npos && LOG.find("llvmpipe") == std::string::npos && LOG.find("Average FPS") != std::string::npos;
+}
+
 // Runs Hyprland on tty1 for a normal user. `use` gets the terminal and Hyprland.
 static bool session(const std::function<bool(int, pid_t)>& use) {
     fflush(stdout);
@@ -241,6 +336,7 @@ static bool session(const std::function<bool(int, pid_t)>& use) {
     if (LEADER == 0) {
         if (chown("/dev/tty1", 1000, 1000))
             _exit(126);
+        chown("/dev/vda", 1000, 1000);
         const int TTY = takeTerminal("/dev/tty1");
         if (setgid(1000) || setuid(1000) || mkdir("/tmp/run", 0700) || setenv("XDG_RUNTIME_DIR", "/tmp/run", 1) || setenv("HOME", "/tmp", 1))
             _exit(126);
@@ -292,6 +388,9 @@ int main(int argc, char** argv) {
              return finished(USER);
          }},
         {"session", [] { return session([](int tty, pid_t hyprland) { return useHyprland(tty) && finished(hyprland); }); }},
+        {"vulkan", [] { return session([](int tty, pid_t hyprland) { return useVulkan(tty) && finished(hyprland); }); }},
+        {"race", [] { return session([](int, pid_t hyprland) { return race("opengl", "virgl") && finished(hyprland); }); }},
+        {"race-vulkan", [] { return session([](int, pid_t hyprland) { return race("vulkan", "Virtio-GPU Venus") && finished(hyprland); }); }},
         {"crash", [] { return setenv("LD_PRELOAD", "/test/crash.so", 1) == 0 && session(crash) && unsetenv("LD_PRELOAD") == 0; }},
     };
 
