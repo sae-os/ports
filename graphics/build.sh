@@ -34,13 +34,13 @@ unpack libdrm https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz ac36293f6
 unpack elfutils https://sourceware.org/elfutils/ftp/0.192/elfutils-0.192.tar.bz2 616099beae24aba11f9b63d86ca6cc8d566d968b802391334c91df54eab416b4
 unpack mesa https://archive.mesa3d.org/mesa-25.0.7.tar.xz 592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
 cp -a "$desktop"/lib/lib{z,expat,ffi,wayland-client,wayland-server,wayland-egl}.* "$p/lib/"
-cp "$desktop"/include/{zconf.h,zlib.h,expat*.h,ffi*.h,libintl.h,wayland-*.h} "$p/include/"
+cp -a "$desktop"/include/{zconf.h,zlib.h,expat*.h,ffi*.h,libintl.h,wayland-*.h} "$p/include/"
 cp -a "$desktop"/lib/pkgconfig/{expat,libffi,wayland-client,wayland-server,wayland-egl,wayland-egl-backend}.pc "$p/lib/pkgconfig/"
 cp -a "$desktop"/share/pkgconfig/wayland-protocols.pc "$p/share/pkgconfig/"
 rm -rf "$p/share/wayland-protocols"
 cp -a "$desktop"/share/wayland-protocols "$p/share/"
-cp "$port/include/sys/ioccom.h" "$p/include/sys/"
-cp "$port/include/byteswap.h" "$p/include/"
+cp -a "$port/include/sys/ioccom.h" "$p/include/sys/"
+cp -a "$port/include/byteswap.h" "$p/include/"
 ws=$(command -v wayland-scanner)
 sed "s|@SYSROOT@|$SAEOS_SYSROOT|g;s|@PORTS@|$(dirname "$port")|g;s|@WAYLAND_SCANNER@|$ws|g" "$port/cross.ini.in" >"$R/cross.ini"
 build() {
@@ -58,7 +58,7 @@ build() {
 build libdrm -Dauto_features=disabled -Damdgpu=enabled -Dtests=false -Dudev=true
 (
     cd "$R/src/elfutils"
-    cp "$port/include/elf-search.h" lib/
+    cp -a "$port/include/elf-search.h" lib/
     export CC=$port/../wayland/saeos-meson-cc AR=llvm-ar RANLIB=llvm-ranlib
     # Only the command-line tools require argp, fts and obstack.
     ac_cv_search_argp_parse='none required' ac_cv_search_fts_close='none required' \
@@ -69,8 +69,8 @@ build libdrm -Dauto_features=disabled -Damdgpu=enabled -Dtests=false -Dudev=true
     make -C libelf -j"$jobs" libelf.a
     cp libelf/libelf.a "$p/lib/"
     llvm-ar rcs "$p/lib/libelf.a" lib/eu-search.o
-    cp libelf/{gelf.h,libelf.h} "$p/include/"
-    cp libelf/elf.h "$p/include/elfutils/"
+    cp -a libelf/{gelf.h,libelf.h} "$p/include/"
+    cp -a libelf/elf.h "$p/include/elfutils/"
 )
 h="-I$p/include/elfutils -include $port/include/mesa-compat.h"
 build mesa -Dc_args="-O2 -D_GNU_SOURCE -D_DEFAULT_SOURCE $h" -Dcpp_args="$h" \
