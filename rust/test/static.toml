@@ -1,0 +1,5 @@
+# No loader or shared libraries in this image.
+[[file]]
+source = "../../../../target/rust-static/test/x86_64-unknown-saeos/release/rust-test"
+target = "/test/rust"
+mode = 0o755

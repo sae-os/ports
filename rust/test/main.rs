@@ -18,8 +18,10 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+#[cfg(panic = "unwind")]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Condvar, Mutex, Once, OnceLock, RwLock, mpsc};
+use std::sync::{Barrier, Condvar, Mutex, Once, OnceLock, RwLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -225,6 +227,15 @@ fn a_function_that_panics(depth: u32) -> u32 {
     a_function_that_panics(depth - 1) + 1
 }
 
+#[cfg(panic = "abort")]
+fn panics() {
+    let output = Command::new(ME).arg("panic").output().unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.signal(), Some(libc::SIGABRT), "{text}");
+    assert!(text.contains("this was wanted"), "{text}");
+}
+
+#[cfg(panic = "unwind")]
 fn panics() {
     panic::set_hook(Box::new(|_| {}));
     for _ in 0..100 {
@@ -257,7 +268,7 @@ fn children() {
         .args(["copy", "two words"])
         .env_clear()
         .env("ONLY", "this")
-        .current_dir("/lib")
+        .current_dir("/test")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -270,7 +281,7 @@ fn children() {
     writer.join().unwrap();
     assert_eq!(output.status.code(), Some(7));
     assert_eq!(output.stdout.len(), 300_000);
-    assert_eq!(output.stderr, b"/lib two words ONLY=this");
+    assert_eq!(output.stderr, b"/test two words ONLY=this");
 
     let error = Command::new("/test/none").spawn().unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
@@ -572,6 +583,9 @@ fn main() -> ExitCode {
         ("directories", directories),
         ("threads and locks", threads),
         ("thread locals", thread_locals),
+        #[cfg(panic = "abort")]
+        ("panic abort", panics),
+        #[cfg(panic = "unwind")]
         ("panics and backtraces", panics),
         ("child processes", children),
         ("signals with the libc crate", signals),
