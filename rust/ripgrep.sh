@@ -17,7 +17,10 @@ fetch "$name.crate" "https://static.crates.io/crates/ripgrep/$name.crate"
 key=$({ cat "$work/ready"; hash_files "$port/ripgrep.sh" "$port/ripgrep.sha256"; } | sha256sum)
 [[ ! -f $work/ripgrep.ready || $(<"$work/ripgrep.ready") != "$key" ]] || exit 0
 
-rm -rf -- "$work/src/ripgrep" "$work/ripgrep" "$work/ripgrep.ready"
+# Cargo fingerprints the compiler version but a rebuilt SaeOS sysroot
+# can change crate metadata without changing that version.
+rm -rf -- "$work/src/ripgrep" "$work/ripgrep" "$work/ripgrep.ready" \
+    "$work/ripgrep-build/x86_64-unknown-saeos"
 mkdir -p "$work/src" "$work/ripgrep/bin"
 unpack ripgrep "$name.crate"
 cd "$work/src/ripgrep"
