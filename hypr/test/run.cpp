@@ -267,7 +267,7 @@ static bool cubeVisible(int share) {
 }
 
 // A Vulkan program next to one with OpenGL. It gets killed, and another one ends.
-static bool useVulkan(int tty) {
+static bool useVulkan(int tty, const std::string& gpu) {
     if (!hyprlandReady())
         return false;
     const pid_t GL = start({"/bin/polaris-wl-gl"});
@@ -278,7 +278,7 @@ static bool useVulkan(int tty) {
         return false;
     const auto GPU = read({"/bin/cat", "/tmp/vkcube"});
     printf("%s", GPU.c_str());
-    if (GPU.find("Virtio-GPU Venus") == std::string::npos || GPU.find("llvmpipe") != std::string::npos)
+    if (GPU.find(gpu) == std::string::npos || GPU.find("llvmpipe") != std::string::npos)
         return false;
     keepPicture();
 
@@ -317,16 +317,23 @@ static bool race(const std::string& driver, const std::string& renderer) {
         return false;
     const auto readLog = [] { return read({"/bin/cat", "/tmp/.config/supertuxkart/config-0.10/stdout.log"}); };
     const auto loaded  = [&readLog] { return readLog().find("Overall scene complexity") != std::string::npos; };
-    const pid_t GAME = start({"/usr/bin/supertuxkart", "--render-driver=" + driver, "--track=olivermath", "--numkarts=5", "--no-sound", "--profile-time=40"});
+    const pid_t GAME = start({"/usr/bin/supertuxkart", "--render-driver=" + driver, "--track=olivermath", "--numkarts=5", "--no-sound", "--profile-time=40", "--fps-debug", "--no-console-log"});
     if (!eventually([] { return count(hyprctl("clients"), "class: supertuxkart") == 1; }) || !(eventually(loaded) || eventually(loaded)))
         return false;
     sleep(15);
     keepPicture();
     if (!finished(GAME))
         return false;
-    const auto LOG = readLog();
+    // The game's own average counts steps of its physics, not pictures.
+    const auto   LOG  = readLog();
+    const auto   AT   = LOG.find("Number of frames: ");
+    int          steps;
+    float        seconds;
+    if (AT == std::string::npos || sscanf(LOG.c_str() + AT, "Number of frames: %d time %f", &steps, &seconds) != 2)
+        return false;
+    printf("aq-test: the game drew %.0f frames per second\n", count(LOG, "fps: time ") / seconds);
     printf("%s", hyprctl("dispatch", "hl.dsp.exit()").c_str());
-    return LOG.find(renderer) != std::string::npos && LOG.find("llvmpipe") == std::string::npos && LOG.find("Average FPS") != std::string::npos;
+    return LOG.find(renderer) != std::string::npos && LOG.find("llvmpipe") == std::string::npos;
 }
 
 // Runs Hyprland on tty1 for a normal user. `use` gets the terminal and Hyprland.
@@ -388,9 +395,12 @@ int main(int argc, char** argv) {
              return finished(USER);
          }},
         {"session", [] { return session([](int tty, pid_t hyprland) { return useHyprland(tty) && finished(hyprland); }); }},
-        {"vulkan", [] { return session([](int tty, pid_t hyprland) { return useVulkan(tty) && finished(hyprland); }); }},
+        {"vulkan", [] { return session([](int tty, pid_t hyprland) { return useVulkan(tty, "Virtio-GPU Venus") && finished(hyprland); }); }},
+        {"vulkan-native", [] { return session([](int tty, pid_t hyprland) { return useVulkan(tty, "RADV") && finished(hyprland); }); }},
         {"race", [] { return session([](int, pid_t hyprland) { return race("opengl", "virgl") && finished(hyprland); }); }},
+        {"race-native", [] { return session([](int, pid_t hyprland) { return race("opengl", "radeonsi, ") && finished(hyprland); }); }},
         {"race-vulkan", [] { return session([](int, pid_t hyprland) { return race("vulkan", "Virtio-GPU Venus") && finished(hyprland); }); }},
+        {"race-vulkan-native", [] { return session([](int, pid_t hyprland) { return race("vulkan", "RADV") && finished(hyprland); }); }},
         {"crash", [] { return setenv("LD_PRELOAD", "/test/crash.so", 1) == 0 && session(crash) && unsetenv("LD_PRELOAD") == 0; }},
     };
 
