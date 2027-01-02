@@ -31,3 +31,9 @@ path = "graphics/venus.patch"
 precedence = "override"
 SPDX-FileCopyrightText = ["2015 Intel Corporation", "2016 Red Hat", "2016 Bas Nieuwenhuizen", "2019-2021 Google LLC", "2026 Sreehari Anil"]
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["rust/std.patch", "rust/libc.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = ["The Rust Project contributors", "The Rust Project Developers", "2026 Sreehari Anil"]
+SPDX-License-Identifier = "MIT OR Apache-2.0"

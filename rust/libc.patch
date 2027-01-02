@@ -1,0 +1,64 @@
+--- a/src/new/mod.rs
++++ b/src/new/mod.rs
+@@ -110,6 +110,9 @@
+     } else if #[cfg(target_os = "rtems")] {
+         mod rtems;
+         // pub(crate) use rtems::*;
++    } else if #[cfg(target_os = "saeos")] {
++        mod saeos;
++        pub(crate) use saeos::*;
+     } else if #[cfg(target_os = "solaris")] {
+         mod solaris;
+         pub(crate) use solaris::*;
+--- a/src/new/saeos/mod.rs
++++ b/src/new/saeos/mod.rs
+@@ -0,0 +1,3 @@
++//! SaeOS. Most of it is in `src/unix/saeos`, which is generated from the C library.
++
++pub(crate) mod unistd;
+--- a/src/new/saeos/unistd.rs
++++ b/src/new/saeos/unistd.rs
+@@ -0,0 +1,7 @@
++//! Header: `unistd.h`
++
++pub use crate::new::common::posix::unistd::{
++    STDERR_FILENO,
++    STDIN_FILENO,
++    STDOUT_FILENO,
++};
+--- a/src/unix/mod.rs
++++ b/src/unix/mod.rs
+@@ -430,12 +430,14 @@
+     if #[cfg(any(
+         target_os = "l4re",
+         target_os = "espidf",
+-        target_os = "nuttx"
++        target_os = "nuttx",
++        target_os = "saeos"
+     ))] {
+         // required libraries are linked externally for these platforms:
+         // * L4Re
+         // * ESP-IDF
+         // * NuttX
++        // * SaeOS
+     } else if #[cfg(feature = "std")] {
+         // cargo build, don't pull in anything extra as the std dep
+         // already pulls in all libs.
+@@ -2305,6 +2307,7 @@
+             #[cfg(not(target_os = "l4re"))]
+             pub fn open_memstream(ptr: *mut *mut c_char, sizeloc: *mut size_t) -> *mut FILE;
+             pub fn atexit(cb: extern "C" fn()) -> c_int;
++            #[cfg(not(target_os = "saeos"))] // A function in saeos/mod.rs.
+             #[cfg_attr(target_os = "netbsd", link_name = "__sigaction14")]
+             pub fn sigaction(signum: c_int, act: *const sigaction, oldact: *mut sigaction)
+                 -> c_int;
+@@ -2499,6 +2502,9 @@
+     } else if #[cfg(target_os = "redox")] {
+         mod redox;
+         pub use self::redox::*;
++    } else if #[cfg(target_os = "saeos")] {
++        mod saeos;
++        pub use self::saeos::*;
+     } else if #[cfg(target_os = "cygwin")] {
+         mod cygwin;
+         pub use self::cygwin::*;
