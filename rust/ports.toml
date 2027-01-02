@@ -1,0 +1,12 @@
+[ripgrep]
+name = "ripgrep"
+category = "Utilities"
+build = ["ripgrep-port"]
+requires = ["libc"]
+prefix = "target/rust/ripgrep"
+programs = ["rg"]
+libraries = ["target/cxx/stage/lib"]
+files = [
+ ["target/cxx/stage/share/licenses", "/usr/share/licenses/cxx"],
+ ["target/rust/ripgrep/licenses", "/usr/share/licenses/ripgrep"],
+]
