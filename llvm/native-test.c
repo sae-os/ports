@@ -71,7 +71,7 @@ static int static_elf(const char *path)
 }
 
 #ifdef DYNAMIC_LUA
-#include "../../c-sdk/dynamic-lua.h"
+#include "../../c-sdk/lua/dynamic-lua.h"
 #endif
 
 int main(int argc, char **argv)
