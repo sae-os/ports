@@ -1,0 +1,19 @@
+[[file]]
+source = "../../../../target/saeos-sdk/lib/ld-saeos-x86_64.so.1"
+target = "/lib/ld-saeos-x86_64.so.1"
+mode = 0o755
+
+[[file]]
+source = "../../../../target/saeos-sdk/lib/libc.so.1"
+target = "/lib/libc.so.1"
+mode = 0o755
+
+[[file]]
+source = "../../../../target/cxx/stage/lib/libunwind.so.1"
+target = "/lib/libunwind.so.1"
+mode = 0o755
+
+[[file]]
+source = "../../../../target/rust/test/x86_64-unknown-saeos/release/rust-test"
+target = "/test/rust"
+mode = 0o755

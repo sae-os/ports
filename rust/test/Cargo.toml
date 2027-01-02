@@ -1,0 +1,16 @@
+[package]
+name = "rust-test"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "rust-test"
+path = "main.rs"
+
+[dependencies]
+# The cargo of the port puts the one that knows SaeOS here.
+libc = "0.2.189"
+
+[workspace]

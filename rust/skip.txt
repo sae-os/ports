@@ -1,0 +1,33 @@
+# Tests of Rust itself that SaeOS cannot pass yet: program, test, reason.
+# Without hard links in the file system in memory
+std fs::tests::links_work no hard links in memory
+std fs::tests::symlink_hard_link no hard links in memory
+# The time of the last access is not kept, only that of the last change
+std fs::tests::metadata_access_times no access times
+std fs::tests::test_file_times no access times
+std fs::tests::test_fs_set_times no access times
+std fs::tests::test_fs_set_times_follows_symlink no access times
+std fs::tests::test_fs_set_times_on_dir no access times
+std fs::tests::test_fs_set_times_nofollow no times on symbolic links
+# Modes
+std fs::tests::set_get_unix_permissions no sticky bit
+std fs::tests::set_get_permissions_nofollows_symlink no mode on symbolic links
+# Options of sockets
+std net::tcp::tests::keepalive no SO_KEEPALIVE
+std net::tcp::tests::linger no SO_LINGER
+std net::tcp::tests::ttl no IP_TTL
+std net::udp::tests::ttl no IP_TTL
+# Programs
+std process::tests::stdin_works the small sh has no read
+std os::unix::fs::tests::test_mkfifo no named pipes
+# Unix sockets for datagrams
+std os::unix::net::tests::datagram_pair no Unix datagrams
+std os::unix::net::tests::long_path no Unix datagrams
+std os::unix::net::tests::test_connect_unix_datagram no Unix datagrams
+std os::unix::net::tests::test_unix_datagram_connect_to_recv_addr no Unix datagrams
+std os::unix::net::tests::test_unix_datagram no Unix datagrams
+std os::unix::net::tests::test_unix_datagram_peek no Unix datagrams
+std os::unix::net::tests::test_unix_datagram_peek_from no Unix datagrams
+std os::unix::net::tests::test_unix_datagram_recv no Unix datagrams
+std os::unix::net::tests::test_unix_datagram_timeout_zero_duration no Unix datagrams
+std os::unix::net::tests::test_unnamed_unix_datagram no Unix datagrams
