@@ -117,6 +117,34 @@
  
  void util_barrier_init(util_barrier *barrier, unsigned count)
  {
+@@ -197,6 +197,7 @@
+ {
+    barrier->count = count;
+    barrier->waiters = 0;
++   barrier->leaving = 0;
+    barrier->sequence = 0;
+    (void) mtx_init(&barrier->mutex, mtx_plain);
+    cnd_init(&barrier->condvar);
+@@ -224,13 +225,18 @@
+       } while (sequence == barrier->sequence);
+    } else {
+       barrier->waiters = 0;
++      barrier->leaving = barrier->count;
+       barrier->sequence++;
+       cnd_broadcast(&barrier->condvar);
+    }
+ 
++   /* The caller that gets true destroys the barrier. Only the last one may, as
++    * the others need the mutex to wake up.
++    */
++   bool last = --barrier->leaving == 0;
+    mtx_unlock(&barrier->mutex);
+ 
+-   return true;
++   return last;
+ }
+ 
+ #endif
 --- a/src/util/u_thread.h
 +++ b/src/util/u_thread.h
 @@ -116,7 +116,7 @@
@@ -128,3 +156,11 @@
  
  typedef pthread_barrier_t util_barrier;
  
+@@ -125,6 +125,7 @@
+ typedef struct {
+    unsigned count;
+    unsigned waiters;
++   unsigned leaving;
+    uint64_t sequence;
+    mtx_t mutex;
+    cnd_t condvar;
