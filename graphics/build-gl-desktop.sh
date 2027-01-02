@@ -27,6 +27,7 @@ key=$(
     sha256sum "$0" "$dist/wlroots-0.18.2.tar.gz" \
         "$graphics/usr/lib/libEGL.so.1" "$graphics/usr/lib/libGLESv2.so.2" \
         "$graphics/usr/lib/libgbm.so.1" "$graphics/usr/lib/libdrm.so.2" \
+        "$graphics"/usr/lib/libgallium-*.so \
         "$SAEOS_SDK/include/saeos/display.h"
 )
 key=$(printf '%s' "$key" | sha256sum)
