@@ -10,7 +10,7 @@ files = [
  ["target/native-toolchain/stage/lib/clang", "/usr/lib/clang"],
  ["target/native-toolchain/stage/lib/saeos/libclang_rt.builtins.a", "/usr/lib/saeos/libclang_rt.builtins.a"],
  ["target/native-toolchain/stage/share/licenses/llvm", "/usr/share/licenses/llvm"],
- ["target/dev-tools/x86_64-saeos/release/cc", "/bin/cc"],
+ ["target/dev-tools/x86_64-unknown-saeos/release/cc", "/bin/cc"],
  ["target/saeos-sdk/include", "/usr/include"],
  ["target/saeos-sdk/lib/crt1.o", "/usr/lib/crt1.o"],
  ["target/saeos-sdk/lib/Scrt1.o", "/usr/lib/Scrt1.o"],

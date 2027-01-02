@@ -11,6 +11,7 @@ cxx=$(realpath "$2")
 work=$(realpath -m "$3")
 toolchain=$work/toolchain
 target=x86_64-unknown-saeos
+spec=$root/userspace/$target.json
 mkdir -p "$work"
 exec 9>"$work/.lock"
 flock 9
@@ -26,7 +27,7 @@ skip+=,STDIN_FILENO,STDOUT_FILENO,STDERR_FILENO
 skip+=,PTHREAD_MUTEX_INITIALIZER,PTHREAD_COND_INITIALIZER,PTHREAD_RWLOCK_INITIALIZER,PTHREAD_ONCE_INIT
 (cd "$root" && cargo run --quiet -p mkheaders -- --rust "$work/module.rs" --skip "$skip")
 
-sources=("$port"/{build,rustc,cargo,linker}.sh "$port"/{target.json,layout.py,libc-extra.rs,libc.patch,std.patch})
+sources=("$port"/{build,rustc,cargo,linker}.sh "$spec" "$port"/{layout.py,libc-extra.rs,libc.patch,std.patch})
 key=$({ rustc -vV; hash_files "${sources[@]}" "$work/module.rs" "$sdk/include" "$sdk/saeos-cc"; } |
     sha256sum | cut -d' ' -f1)
 if [[ -f $work/ready && $(<"$work/ready") == "$key" ]]; then
@@ -63,7 +64,7 @@ done
 ln -s "$host/bin/rustdoc" "$toolchain/bin/rustdoc"
 ln -s "$host/lib/rustlib/$triple" "$toolchain/lib/rustlib/$triple"
 ln -s "$work/src/libc" "$toolchain/libc"
-sed "s|^{|{\n  \"linker\": \"$toolchain/bin/linker\",|" "$port/target.json" \
+sed "s|^{|{\n  \"linker\": \"$toolchain/bin/linker\",|" "$spec" \
     > "$toolchain/lib/rustlib/$target/target.json"
 
 # The compiler accepts only crates that were built with this metadata and flag
