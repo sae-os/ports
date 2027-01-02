@@ -164,3 +164,28 @@
     uint64_t sequence;
     mtx_t mutex;
     cnd_t condvar;
+--- a/src/virtio/vdrm/meson.build
++++ b/src/virtio/vdrm/meson.build
+@@ -13,7 +13,8 @@
+     inc_src,
+     inc_virtio_gpu,
+   ],
+-  c_args : [ no_override_init_args ],
++  # Its users need the same size of the capability set.
++  c_args : [ no_override_init_args ] + (with_amdgpu_virtio ? ['-DENABLE_DRM_AMDGPU'] : []),
+   gnu_symbol_visibility: 'hidden',
+   dependencies: [
+     dep_libdrm,
+--- a/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
++++ b/src/gallium/auxiliary/pipe-loader/pipe_loader_drm.c
+@@ -173,7 +173,9 @@
+       ddev->base.driver_name = strdup("radeonsi");
+    }
+ 
+-   if (strcmp(ddev->base.driver_name, "virtio_gpu") == 0) {
++   /* Who asks for VirGL gets it, even if the host offers its own driver. */
++   if (strcmp(ddev->base.driver_name, "virtio_gpu") == 0 &&
++       !os_get_option("MESA_LOADER_DRIVER_OVERRIDE")) {
+       struct virgl_renderer_capset_drm caps;
+       if (get_nctx_caps(fd, &caps) == 0) {
+ #ifdef GALLIUM_STATIC_TARGETS

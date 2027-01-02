@@ -152,3 +152,14 @@
     if (info->flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT) {
        if (vk_format_get_plane_count(format) > 1)
           goto unsupported;
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_bo.c
+@@ -609,6 +609,8 @@
+ 
+       if (ac_drm_bo_cpu_map(ws->dev, bo->bo, &data))
+          return NULL;
++      /* Without this, it stays mapped forever. */
++      bo->cpu_map = data;
+       return data;
+    }
+ #endif
